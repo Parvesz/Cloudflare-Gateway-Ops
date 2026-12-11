@@ -1,0 +1,35 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Python tooling caches and coverage
+.pytest_cache/
+.cache/
+.coverage
+htmlcov/
+.mypy_cache/
+
+# IDE / editor files
+.idea/
+.vscode/
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+
+# Logs and generated capacity reports
+logs/
+*.log
+gateway_quota_report.json
+gateway_entry_capacity_report.json
