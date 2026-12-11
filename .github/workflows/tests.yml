@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [main, "fix/**", "feat/**", "chore/**", "docs/**", "dependabot/**"]
+    branches: [main, "fix/**", "feat/**", "chore/**", "docs/**", "repair/**", "dependabot/**"]
   pull_request:
   workflow_dispatch:
 
@@ -25,3 +25,5 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q cloudflare_api.py update_gateway.py cleanup_gateway.py gateway_audit.py check_gateway_quota.py probe_gateway_list_entries.py tests
       - run: python -m unittest discover -s tests -v
+      - run: python -m pip install ruff
+      - run: ruff check cloudflare_api.py update_gateway.py cleanup_gateway.py gateway_audit.py gateway_config.py tests
