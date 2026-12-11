@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use Cloudflare Gateway Ops, please cite this repository."
+type: software
+title: "Cloudflare Gateway Ops"
+authors:
+  - family-names: "Parvesz"
+    given-names: "Md"
+repository-code: "https://github.com/Parvesz/Cloudflare-Gateway-Ops"
+license: MIT
