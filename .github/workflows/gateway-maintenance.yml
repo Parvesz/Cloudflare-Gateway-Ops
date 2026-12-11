@@ -79,7 +79,8 @@ jobs:
   audit:
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '30 8 * * 1') ||
-      (github.event_name == 'workflow_dispatch' && inputs.task == 'audit')
+      (github.event_name == 'workflow_dispatch' && inputs.task == 'audit') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -98,7 +99,8 @@ jobs:
   inventory:
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '30 8 * * 1') ||
-      (github.event_name == 'workflow_dispatch' && inputs.task == 'inventory')
+      (github.event_name == 'workflow_dispatch' && inputs.task == 'inventory') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -112,6 +112,8 @@ Times below are shown in UTC and Bangladesh Standard Time (UTC+6).
 | HaGeZi Pro++ synchronization | Every 3 hours | 06:00, 09:00, 12:00, 15:00, 18:00, 21:00, 00:00, 03:00 |
 | Read-only audit and inventory | Every Monday at 08:30 | Every Monday at 14:30 |
 
+After each push to the `main` branch, GitHub Actions also runs the read-only audit and list inventory jobs. This validates the repository's Cloudflare secrets and read permissions without running the updater or changing Gateway resources.
+
 The schedules are managed by GitHub Actions. Scheduled runs can be delayed during busy periods by GitHub.
 
 ## Run a task manually

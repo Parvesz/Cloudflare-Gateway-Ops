@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Run read-only Gateway audit and inventory automatically after pushes to `main`; production synchronization remains schedule/manual-update only.
+- Avoid retrying ambiguous Cloudflare write requests and reconcile temporary capacity-probe list creation before declaring cleanup complete.
+
+
 Notable changes to Cloudflare Gateway Ops are documented here.
 
 ## Unreleased
