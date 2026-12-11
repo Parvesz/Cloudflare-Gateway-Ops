@@ -12,6 +12,7 @@ import logging
 import os
 import time
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import aiohttp
 import requests
@@ -25,6 +26,25 @@ DEFAULT_MAX_PAGES = 100
 DEFAULT_PER_PAGE = 100
 
 LOG = logging.getLogger("cloudflare-api")
+
+
+def validate_cloudflare_api_url(url: str) -> str:
+    """Reject URLs that could send the Cloudflare bearer token off-site."""
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != "api.cloudflare.com"
+        or parsed.port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+        or not parsed.path.startswith("/client/v4/")
+        or parsed.fragment
+    ):
+        raise ValueError(
+            "Authenticated Cloudflare requests must use "
+            "https://api.cloudflare.com/client/v4/ URLs only."
+        )
+    return url
 
 
 class CloudflareAPIError(RuntimeError):
@@ -234,8 +254,9 @@ class CloudflareClient:
 
     def _url(self, path_or_url: str) -> str:
         if path_or_url.startswith(("https://", "http://")):
-            return path_or_url
-        return self.base_url + (path_or_url if path_or_url.startswith("/") else f"/{path_or_url}")
+            return validate_cloudflare_api_url(path_or_url)
+        relative = path_or_url if path_or_url.startswith("/") else f"/{path_or_url}"
+        return validate_cloudflare_api_url(self.base_url + relative)
 
     def request(
         self,
@@ -375,6 +396,7 @@ async def async_api_request(
     rejected the request. Writes are never retried after transport errors or
     5xx responses: the server may already have applied the operation.
     """
+    validate_cloudflare_api_url(url)
     verb = method.upper()
     safe_to_retry = verb in {"GET", "HEAD", "OPTIONS"}
     attempts = max(1, retries)
