@@ -353,6 +353,32 @@ def is_managed_list(item: Dict, filter_name: str) -> bool:
     )
 
 
+def find_newly_created_managed_lists(
+    initial_lists: List[Dict],
+    current_lists: List[Dict],
+    expected_names: List[str],
+    filter_name: str,
+) -> List[Dict]:
+    """Find only newly-created, project-owned lists from this create batch.
+
+    Matching exact expected names and excluding the original inventory prevents
+    rollback from deleting unrelated or pre-existing Gateway resources.
+    """
+    initial_ids = {str(item.get("id")) for item in initial_lists if item.get("id")}
+    expected = set(expected_names)
+    discovered = []
+    for item in current_lists:
+        item_id = item.get("id")
+        if (
+            item_id
+            and str(item_id) not in initial_ids
+            and item.get("name") in expected
+            and is_managed_list(item, filter_name)
+        ):
+            discovered.append(item)
+    return discovered
+
+
 def is_managed_policy(rule: Dict, filter_name: str) -> bool:
     """Recognize the exact updater policy and legacy policy descriptions."""
     if rule.get('name') != filter_name:
@@ -1052,19 +1078,20 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
             except (KeyError, TypeError, ValueError):
                 logger.warning("Ignoring list with a non-numeric chunk suffix: %s", lst.get('name'))
         
-        # Determine start index for new chunks to continue numbering from existing lists
-        # Example: If List_5 exists, new chunks start at List_6
-        # We manually loop here to ensure correct numbering avoids conflicts
-        
+        # Determine exact names before creating chunks so a partial batch can
+        # reconcile creates whose HTTP responses were lost.
+        chunk_numbers = [current_max_chunk + 1 + i for i in range(len(chunks))]
+        chunk_names = [f"{list_prefix}{number}" for number in chunk_numbers]
+
         async def create_new_chunks():
             semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
             async with aiohttp.ClientSession(headers=headers) as session:
                 tasks = []
-                for i, chunk in enumerate(chunks):
-                    chunk_num = current_max_chunk + 1 + i
-                    list_name = f"{list_prefix}{chunk_num}"
-                    tasks.append(async_create_list(session, semaphore, list_name, 
-                                                 filter_name, chunk_num, len(chunks)+current_max_chunk, chunk))
+                for chunk, chunk_num, list_name in zip(chunks, chunk_numbers, chunk_names):
+                    tasks.append(async_create_list(
+                        session, semaphore, list_name, filter_name,
+                        chunk_num, len(chunks) + current_max_chunk, chunk
+                    ))
                 return await asyncio.gather(*tasks)
 
         created_ids = asyncio.run(create_new_chunks())
@@ -1076,16 +1103,53 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
                     "🚫 Rollback incomplete for existing lists: %s",
                     ", ".join(rollback_failures)
                 )
-            if new_list_ids:
-                cleanup_candidates = [
-                    {'id': list_id, 'name': f"{list_prefix}partial-{index + 1}"}
-                    for index, list_id in enumerate(new_list_ids)
-                ]
-                removed = asyncio.run(async_delete_lists_batch(cleanup_candidates))
-                logger.warning("⚠️ Removed %s partial lists after an incomplete create batch.", removed)
+
+            # Include successful POST responses immediately, then reconcile the
+            # complete inventory for creates that may have committed remotely
+            # even though their response was lost or failed.
+            cleanup_by_id = {
+                str(list_id): {"id": str(list_id), "name": chunk_names[index]}
+                for index, list_id in enumerate(created_ids)
+                if list_id
+            }
+            reconciliation_error = None
+            try:
+                latest_lists = get_all_paginated(f"{base_url}/lists")
+                for item in find_newly_created_managed_lists(
+                    cached_lists, latest_lists, chunk_names, filter_name
+                ):
+                    cleanup_by_id[str(item["id"])] = {
+                        "id": str(item["id"]),
+                        "name": item.get("name", str(item["id"])),
+                    }
+            except Exception as exc:
+                reconciliation_error = exc
+                logger.error(
+                    "Could not reconcile the full Gateway inventory after a partial "
+                    "create batch: %s. Check these exact names manually: %s",
+                    exc, ", ".join(chunk_names)
+                )
+
+            if cleanup_by_id:
+                removed = asyncio.run(async_delete_lists_batch(list(cleanup_by_id.values())))
+                logger.warning(
+                    "⚠️ Removed %s/%s new lists after an incomplete create batch.",
+                    removed, len(cleanup_by_id)
+                )
+
+            if reconciliation_error:
+                raise RuntimeError(
+                    f"Only {len(new_list_ids)}/{len(chunks)} new lists returned IDs; "
+                    "the updater could not verify all ambiguous creates. Policy was "
+                    "not advanced. Inspect the exact chunk names listed above."
+                ) from reconciliation_error
+
             raise RuntimeError(
-                f"Only {len(new_list_ids)}/{len(chunks)} new lists were created; policy was not updated."
+                f"Only {len(new_list_ids)}/{len(chunks)} new lists were created; "
+                f"reconciled and attempted cleanup of {len(cleanup_by_id)} new "
+                "project-owned lists. Policy was not advanced."
             )
+
 
     # Identify empty lists and prepare final list IDs. Never delete a list referenced
     # by another Gateway policy, even if the list was originally created by this updater.

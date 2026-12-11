@@ -132,6 +132,41 @@ class OwnershipTests(unittest.TestCase):
             "Hagezi Pro++",
         ))
 
+    def test_reconciles_only_new_expected_project_lists(self):
+        initial = [
+            {
+                "id": "old-id",
+                "name": "Hagezi_Pro++_List_4",
+                "description": "Cloudflare-Gateway-Ops; Hagezi Pro++ Chunk 4/246",
+            }
+        ]
+        current = initial + [
+            {
+                "id": "new-id",
+                "name": "Hagezi_Pro++_List_5",
+                "description": "Cloudflare-Gateway-Ops; Hagezi Pro++ Chunk 5/250",
+            },
+            {
+                "id": "manual-id",
+                "name": "Hagezi_Pro++_List_6",
+                "description": "Created manually",
+            },
+            {
+                "id": "unexpected-id",
+                "name": "Hagezi_Pro++_List_99",
+                "description": "Cloudflare-Gateway-Ops; Hagezi Pro++ Chunk 99/250",
+            },
+        ]
+
+        found = updater.find_newly_created_managed_lists(
+            initial,
+            current,
+            ["Hagezi_Pro++_List_5", "Hagezi_Pro++_List_6"],
+            "Hagezi Pro++",
+        )
+
+        self.assertEqual([item["id"] for item in found], ["new-id"])
+
     def test_policy_ownership_is_exact(self):
         self.assertTrue(updater.is_managed_policy(
             {
