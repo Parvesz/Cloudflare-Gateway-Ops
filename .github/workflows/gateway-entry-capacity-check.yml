@@ -1,0 +1,62 @@
+name: Cloudflare Gateway List Entry Capacity Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_entries:
+        description: "Highest list size to test (probe stops earlier if Cloudflare rejects the item limit)."
+        required: true
+        default: "2000"
+        type: choice
+        options:
+          - "1000"
+          - "2000"
+          - "3000"
+          - "4000"
+          - "5000"
+          - "6000"
+          - "7000"
+          - "8000"
+          - "9000"
+          - "10000"
+
+concurrency:
+  group: cloudflare-gateway-resource-writes
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  entry-capacity-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run isolated entry-capacity probe
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python -u probe_gateway_list_entries.py --max-entries "${{ inputs.max_entries }}"
+
+      - name: Upload entry-capacity report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gateway-entry-capacity-${{ github.run_id }}
+          path: gateway_entry_capacity_report.json
+          if-no-files-found: warn
+          retention-days: 90
