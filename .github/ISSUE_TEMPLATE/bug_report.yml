@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a problem with a workflow or Gateway operation
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not include API tokens, Cloudflare account IDs, private domain lists, or unredacted logs."
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - Scheduled updater
+        - Gateway audit
+        - List inventory / quota check
+        - Entry-capacity probe
+        - Cleanup
+        - GitHub Actions setup
+        - Documentation
+    validations:
+      required: true
+  - type: input
+    id: run
+    attributes:
+      label: GitHub Actions run URL
+      description: Link to the failed run, if applicable.
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant redacted error
+      description: Remove credentials, account IDs, private domains, and personal data.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
