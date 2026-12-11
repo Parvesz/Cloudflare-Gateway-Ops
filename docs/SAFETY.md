@@ -1,0 +1,38 @@
+# Safety and resource ownership
+
+Cloudflare Gateway Ops uses the Cloudflare Zero Trust Gateway API. Its normal scheduled task makes changes to the managed HaGeZi Pro++ policy and the custom lists owned by this project.
+
+## What is managed
+
+The updater manages the DNS policy named `Hagezi Pro++` and lists using the `Hagezi_Pro++_List_` prefix that carry a recognized ownership description.
+
+The project recognizes descriptions created by both Cloudflare Gateway Ops and its predecessor, Cloudflare Gateway Adblock Updater. This compatibility is intentional: it allows an installation migrated from the predecessor to continue updating and cleaning up its own resources.
+
+A matching list name alone is not enough to prove ownership. Lists without a recognized ownership description are left untouched.
+
+## Other policies and lists
+
+- Policies other than the managed policy are not edited or reordered.
+- Manually created lists are not maintained by the updater.
+- Cleanup checks references from other policies and skips lists still used elsewhere.
+- If the managed policy cannot be deleted, cleanup does not proceed to delete the list data underneath it.
+
+## Scheduled write operation
+
+The scheduled `update` task can create, update, or remove entries in the project's managed lists and can update its managed DNS policy. It is the only routine scheduled task that changes production Gateway configuration.
+
+The weekly audit and inventory tasks are read-only when `probe_count=0`.
+
+## Active capacity tests
+
+The optional list-count test temporarily creates empty Gateway lists. The entry-capacity test creates one temporary DOMAIN list and adds synthetic names under the reserved `.invalid` domain. Both are manual operations.
+
+Always inspect the generated report and make sure cleanup was confirmed. If cleanup failed, locate the resource by the unique temporary name in the report and remove that specific resource after confirming it is not referenced by a policy.
+
+## Before using cleanup
+
+The cleanup workflow is an uninstall tool. It can delete the managed HaGeZi Pro++ policy and eligible project-owned lists. Do not schedule it. Run it only when you intentionally want to remove this project's resources.
+
+## Fail-closed behavior
+
+The updater validates its downloaded source, checks unexpected source reductions, checks projected list usage, verifies policy references, and stops on API or validation failures. Do not increase limits or disable source checks merely to bypass an error.
