@@ -77,6 +77,51 @@ class CleanupConfirmationTests(unittest.TestCase):
                     self.assertFalse(asyncio.run(cleanup_gateway.main()))
         fetch.assert_not_called()
 
+    def test_cleanup_with_confirmation_and_empty_inventory_is_safe(self):
+        import cleanup_gateway
+
+        with patch.dict(os.environ, {"CLEANUP_CONFIRMATION": cleanup_gateway.CLEANUP_CONFIRMATION}):
+            with patch.object(cleanup_gateway, "ensure_credentials"):
+                with patch.object(cleanup_gateway, "get_all_paginated", return_value=[]) as fetch:
+                    self.assertTrue(asyncio.run(cleanup_gateway.main()))
+        self.assertEqual(fetch.call_count, 2)
+
+
+class AuditOrchestrationTests(unittest.TestCase):
+    def test_audit_uses_only_read_requests_and_closes_client(self):
+        import gateway_audit
+
+        class FakeClient:
+            def __init__(self):
+                self.calls = []
+                self.closed = False
+
+            def ensure_credentials(self):
+                self.calls.append(("credentials", None))
+
+            def get_all(self, path, **kwargs):
+                self.calls.append(("GET", path))
+                return []
+
+            def request_json(self, method, path, **kwargs):
+                self.calls.append((method, path))
+                return {"result": {}}
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        with patch.object(gateway_audit.CloudflareClient, "from_env", return_value=client):
+            with patch("sys.stdout"):
+                result = gateway_audit.main()
+
+        self.assertEqual(result, 1)  # Empty test inventory correctly reports missing policy.
+        self.assertTrue(client.closed)
+        self.assertEqual(
+            [call for call in client.calls if call[0] not in {"credentials"}],
+            [("GET", "/rules"), ("GET", "/lists"), ("GET", "/logging")],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
