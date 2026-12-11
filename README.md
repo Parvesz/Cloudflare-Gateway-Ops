@@ -145,7 +145,7 @@ It does not attach the test list to a Gateway policy or change your production b
 
 **This is a destructive uninstall tool, not a maintenance task.**
 
-Run it only when you intentionally want to remove this project's managed HaGeZi Pro++ policy and its recognized lists. It checks ownership and avoids deleting a list referenced by another Gateway policy. Review the workflow logs and Cloudflare dashboard afterward.
+Run it only when you intentionally want to remove this project's managed HaGeZi Pro++ policy and its recognized lists. It checks ownership and avoids deleting a list referenced by another Gateway policy. Manual dispatch now requires you to type `DELETE CLOUDFLARE GATEWAY OPS RESOURCES`; the cleanup script checks this confirmation again before making API calls. Review the workflow logs and Cloudflare dashboard afterward.
 
 ## Where to see results
 
@@ -160,6 +160,9 @@ A failed workflow is not proof that Cloudflare is broken. Open the log and check
 
 - Only the project's managed HaGeZi Pro++ policy and recognized project lists are maintained.
 - Other Gateway policies and manually created lists are not reordered or managed.
+- The updater refuses to patch a managed list if another Gateway policy also references it.
+- If policy advancement fails, it attempts to restore the previous policy before compensating list changes; if restoration cannot be confirmed, it preserves list data for manual recovery.
+- Authenticated API requests are restricted to HTTPS Cloudflare API URLs under `/client/v4/`.
 - The updater checks downloaded source data before applying changes and stops when validation or quota checks fail.
 - API requests use bounded retries and pagination safeguards. Ambiguous write requests are not blindly retried by default.
 - The audit is read-only. It reports selected logging/privacy settings; it does not silently change them.
