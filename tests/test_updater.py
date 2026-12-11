@@ -1,7 +1,7 @@
 import asyncio
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 os.environ.setdefault("CLOUDFLARE_API_TOKEN", "unit-test-token")
 os.environ.setdefault("CLOUDFLARE_ACCOUNT_ID", "00000000000000000000000000000000")
@@ -113,6 +113,29 @@ class AmbiguousListPatchTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RequestSafetyTests(unittest.TestCase):
+    def test_dry_run_blocks_sync_writes_before_the_client_is_called(self):
+        with patch.object(updater, "DRY_RUN", True):
+            with patch.object(updater.cloudflare_client, "request") as request:
+                with self.assertRaisesRegex(RuntimeError, "blocked by DRY_RUN"):
+                    updater.api_request(
+                        "POST",
+                        "https://example.test/gateway/lists",
+                        {"name": "must-not-be-created"},
+                    )
+        request.assert_not_called()
+
+    def test_dry_run_allows_sync_reads(self):
+        response = Mock()
+        with patch.object(updater, "DRY_RUN", True):
+            with patch.object(
+                updater.cloudflare_client, "request", return_value=response
+            ) as request:
+                self.assertIs(
+                    updater.api_request("GET", "https://example.test/gateway/lists"),
+                    response,
+                )
+        self.assertEqual(request.call_args.args[0], "GET")
+
     def test_updater_does_not_retry_ambiguous_write_requests(self):
         self.assertFalse(updater.cloudflare_client.retry_writes)
         with patch.object(
@@ -125,6 +148,34 @@ class RequestSafetyTests(unittest.TestCase):
                 retries=2,
             )
         self.assertFalse(request.call_args.kwargs["retry_writes"])
+
+
+class AsyncDryRunSafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dry_run_blocks_async_writes_before_the_helper_is_called(self):
+        with patch.object(updater, "DRY_RUN", True):
+            with patch.object(
+                updater, "shared_async_api_request", new_callable=AsyncMock
+            ) as request:
+                with self.assertRaisesRegex(RuntimeError, "blocked by DRY_RUN"):
+                    await updater.async_api_request(
+                        object(),
+                        "DELETE",
+                        "https://example.test/gateway/lists/list-id",
+                    )
+        request.assert_not_awaited()
+
+    async def test_dry_run_allows_async_reads(self):
+        expected = {"status": 200, "data": {"success": True, "result": []}}
+        with patch.object(updater, "DRY_RUN", True):
+            with patch.object(
+                updater, "shared_async_api_request", new_callable=AsyncMock,
+                return_value=expected,
+            ) as request:
+                result = await updater.async_api_request(
+                    object(), "GET", "https://example.test/gateway/lists"
+                )
+        self.assertEqual(result, expected)
+        self.assertEqual(request.call_args.args[1], "GET")
 
 
 class DomainParserTests(unittest.TestCase):
