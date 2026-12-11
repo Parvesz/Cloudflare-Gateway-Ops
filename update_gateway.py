@@ -97,6 +97,28 @@ MAX_PAGINATION_PAGES = _env_int("MAX_PAGINATION_PAGES", 100, minimum=1)
 # Version tracking configuration
 Fresh_Start = _env_bool("FRESH_START", False)
 CHECK_VERSIONS = _env_bool("CHECK_VERSIONS", True)
+DRY_RUN = _env_bool("DRY_RUN", False)
+DRY_RUN_REPORT_PATH = "gateway_dry_run_report.json"
+READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def assert_write_allowed(method: str) -> None:
+    """Block every Cloudflare mutation while DRY_RUN is enabled."""
+    verb = method.upper()
+    if DRY_RUN and verb not in READ_ONLY_METHODS:
+        raise RuntimeError(
+            f"Cloudflare {verb} request blocked by DRY_RUN; no production changes are allowed."
+        )
+
+
+def write_dry_run_report(report: Dict) -> None:
+    """Write a local preview report. This does not call the Cloudflare API."""
+    if not DRY_RUN:
+        raise RuntimeError("A dry-run report can only be written when DRY_RUN=true.")
+    with open(DRY_RUN_REPORT_PATH, "w", encoding="utf-8") as report_file:
+        json.dump(report, report_file, indent=2, sort_keys=True)
+        report_file.write("\n")
+    logger.info("📝 Dry-run report written to %s", DRY_RUN_REPORT_PATH)
 
 
 def bounded_retry_delay(retry_after: Optional[str], fallback: int) -> int:
@@ -300,6 +322,7 @@ def api_request(
     timeout: int = REQUEST_TIMEOUT,
 ) -> requests.Response:
     """Compatibility wrapper around the repository-wide Cloudflare client."""
+    assert_write_allowed(method)
     return cloudflare_client.request(
         method,
         url,
@@ -516,6 +539,7 @@ async def async_api_request(
     data: Optional[Dict] = None,
 ) -> Dict:
     """Compatibility wrapper around the shared async Cloudflare request helper."""
+    assert_write_allowed(method)
     return await shared_async_api_request(
         session,
         method,
@@ -1081,6 +1105,117 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
             temporary_list_count, effective_list_limit, projected_list_count
         )
 
+    # Preview the same ownership and cross-policy reference decisions used by
+    # the real cleanup path. New lists receive names here, but no remote IDs.
+    other_policy_refs = referenced_list_ids(cached_rules, excluded_policy_ids={
+        rule.get('id') for rule in cached_rules if rule.get('name') == policy_name
+    })
+
+    if DRY_RUN:
+        list_by_id = {item['id']: item for item in existing_lists}
+        preview_lists_to_delete = []
+        preview_final_list_ids = []
+        for item in existing_lists:
+            list_id = item['id']
+            if list_capacities.get(list_id, 0) == 0:
+                if list_id in other_policy_refs:
+                    preview_final_list_ids.append(list_id)
+                else:
+                    preview_lists_to_delete.append(item)
+            else:
+                preview_final_list_ids.append(list_id)
+
+        current_max_chunk = 0
+        for item in existing_lists:
+            suffix = item.get('name', '').replace(list_prefix, '', 1)
+            if suffix.isdigit():
+                current_max_chunk = max(current_max_chunk, int(suffix))
+        preview_new_lists = [
+            {"name": f"{list_prefix}{current_max_chunk + index}", "entry_count": len(chunk)}
+            for index, chunk in enumerate(chunks_to_create, 1)
+        ]
+
+        existing_policy = next(
+            (item for item in cached_rules if item.get('name') == policy_name),
+            None,
+        )
+        patch_plan = []
+        for list_id, patch in sorted(patches.items(), key=lambda pair: pair[0]):
+            item = list_by_id.get(list_id, {})
+            patch_plan.append({
+                "list_name": item.get("name", list_id),
+                "remove_count": len(patch["remove"]),
+                "append_count": len(patch["append"]),
+            })
+
+        plan = {
+            "schema_version": 1,
+            "mode": "dry_run",
+            "status": "plan_ready",
+            "generated_at": datetime.now().astimezone().isoformat(),
+            "filter": filter_name,
+            "source": {
+                "version": current_version,
+                "target_domain_count": len(target_domains),
+            },
+            "current_state": {
+                "account_list_count": len(cached_lists),
+                "managed_list_count": len(existing_lists),
+                "current_domain_count": len(current_remote_domains),
+            },
+            "changes": {
+                "new_source_domains": len(target_domains - current_remote_domains),
+                "source_domains_to_remove": len(to_remove),
+                "list_patches": patch_plan,
+                "list_entry_removals": sum(len(patch["remove"]) for patch in patches.values()),
+                "list_entry_additions": (
+                    sum(len(patch["append"]) for patch in patches.values())
+                    + sum(len(chunk) for chunk in chunks_to_create)
+                ),
+                "new_lists": preview_new_lists,
+                "lists_to_delete": [
+                    {"name": item.get("name"), "id": item.get("id")}
+                    for item in preview_lists_to_delete
+                ],
+                "managed_lists_after_plan": len(preview_final_list_ids) + len(preview_new_lists),
+            },
+            "capacity": {
+                "verified_configured_limit": effective_list_limit,
+                "projected_peak_account_lists": temporary_list_count,
+                "projected_account_lists_after_cleanup": (
+                    len(cached_lists) - len(preview_lists_to_delete) + len(preview_new_lists)
+                ),
+                "warning_threshold": warning_threshold,
+                "per_list_entry_limit": CHUNK_SIZE,
+            },
+            "policy": {
+                "action": "update" if existing_policy else "create",
+                "name": policy_name,
+                "existing_policy_id": existing_policy.get("id") if existing_policy else None,
+                "planned_list_reference_count": len(preview_final_list_ids) + len(preview_new_lists),
+            },
+            "safety": {
+                "cloudflare_writes_performed": False,
+                "writes_blocked_at_request_layer": True,
+                "manual_review_required_before_running_update": True,
+            },
+        }
+        write_dry_run_report(plan)
+        logger.info("🧪 DRY RUN COMPLETE — no Cloudflare resources were changed.")
+        logger.info(
+            "Preview: %s patches, %s new lists, %s empty lists marked for deletion.",
+            len(patch_plan), len(preview_new_lists), len(preview_lists_to_delete),
+        )
+        return {
+            "success": True,
+            "dry_run": True,
+            "filter": filter_name,
+            "domains": len(target_domains),
+            "lists": len(preview_final_list_ids) + len(preview_new_lists),
+            "lists_created": 0,
+            "planned_lists_created": len(preview_new_lists),
+        }
+
     # Track successful list mutations so a failed batch can be compensated.
     successfully_patched = []
 
@@ -1244,10 +1379,6 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
     # by another Gateway policy, even if the list was originally created by this updater.
     lists_to_delete = []
     final_list_ids = []
-    other_policy_refs = referenced_list_ids(cached_rules, excluded_policy_ids={
-        rule.get('id') for rule in cached_rules if rule.get('name') == policy_name
-    })
-
     for lst in existing_lists:
         if list_capacities.get(lst['id'], 0) == 0:
             if lst['id'] in other_policy_refs:
@@ -1292,6 +1423,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
 # Execution
 if __name__ == "__main__":
     logger.info("🎬 Starting Cloudflare Gateway Adblock Update...\n")
+    logger.info("🧪 Dry-run mode: %s", "ENABLED — all Cloudflare writes are blocked" if DRY_RUN else "disabled")
     logger.info(f"🆕 Forced refresh (non-destructive): {'YES' if Fresh_Start else 'NO'}")
     logger.info(f"🧬 Check versions: {'ENABLED' if CHECK_VERSIONS else 'DISABLED'}")
     logger.info(f"🏎️ Max concurrent requests: {MAX_CONCURRENT_REQUESTS}")
@@ -1341,6 +1473,19 @@ if __name__ == "__main__":
 
     if not filters_to_update:
         logger.info("🎉 All filters are up to date! No updates needed.")
+        if DRY_RUN:
+            write_dry_run_report({
+                "schema_version": 1,
+                "mode": "dry_run",
+                "status": "no_changes",
+                "generated_at": datetime.now().astimezone().isoformat(),
+                "filters_checked": len(blocklists),
+                "filters_requiring_update": 0,
+                "safety": {
+                    "cloudflare_writes_performed": False,
+                    "writes_blocked_at_request_layer": True,
+                },
+            })
         logger.info("\n✅ Script completed successfully!")
         sys.exit(0)
 
@@ -1395,7 +1540,11 @@ if __name__ == "__main__":
     logger.info("SUMMARY")
     logger.info(f"{'='*60}")
     logger.info(f"🧪 Filters checked: {len(blocklists)}")
-    logger.info(f"⬆️ Filters updated: {stats['filters_processed']}/{len(filters_to_update)}")
+    logger.info(
+        f"🧪 Filters planned: {stats['filters_processed']}/{len(filters_to_update)}"
+        if DRY_RUN else
+        f"⬆️ Filters updated: {stats['filters_processed']}/{len(filters_to_update)}"
+    )
     logger.info(f"⏭️ Filters skipped: {len(blocklists) - len(filters_to_update)}")
     logger.info(f"🌐 Total domains: {stats['total_domains']:,}")
     logger.info(f"🧩 New lists created: {stats['lists_created']}")
