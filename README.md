@@ -13,6 +13,7 @@ Cloudflare Gateway Ops keeps the HaGeZi Pro++ domain blocklist synchronized with
 
 - **Blocklist synchronization** — downloads the HaGeZi Pro++ only-domains list, validates it, normalizes domains, removes duplicates, and synchronizes the required entries to Cloudflare.
 - **Managed DNS policy** — maintains the project's `Hagezi Pro++` DNS policy and the lists it owns.
+- **Dry-run preview** — calculates the proposed list, entry, quota, and policy changes without sending any Cloudflare write requests; saves a JSON report as a GitHub Actions artifact.
 - **Safe updates** — checks source size, guards against unexpectedly large list reductions, checks projected list usage, verifies policy references, and applies changes only when needed.
 - **Gateway audit** — checks the managed policy, its list references, and selected logging/privacy settings without changing them.
 - **List inventory and quota check** — reports how many Gateway lists exist. Read-only mode is the default; a temporary list-count test is an optional manual action.
@@ -82,10 +83,11 @@ Cloudflare limits can vary by account or plan. Do not copy another person's quot
 2. If GitHub asks you to enable Actions, choose **I understand my workflows, go ahead and enable them**.
 3. Select **Cloudflare Gateway Maintenance** from the workflow list.
 4. Select **Run workflow**.
-5. Choose the `update` task and run it.
-6. Open the finished run and review its log.
+5. Choose `dry_run` first and run it.
+6. Open the run and download the `gateway-dry-run-plan` artifact. Review the proposed changes and capacity report.
+7. Only after reviewing the plan, run the workflow again with the `update` task to apply changes.
 
-The first update may create the managed DNS policy and the custom lists it needs. Review the workflow output and your Cloudflare Gateway dashboard to confirm the result.
+The dry run reads your current Gateway configuration and the upstream blocklist, but it blocks all Cloudflare write requests. It does not create, edit, or delete lists or policies. The real `update` task can make those changes.
 
 That's it. You do not need to keep your computer on. GitHub runs the scheduled work for you.
 
@@ -126,6 +128,7 @@ Choose one task:
 
 | Task | What it does | Changes Cloudflare? |
 |---|---|---|
+| `dry_run` | Previews list additions/removals, list creation/deletion, quota usage, and policy changes; uploads a JSON plan | **No — writes are blocked in the updater** |
 | `update` | Synchronizes HaGeZi Pro++ and checks its managed policy | **Yes** |
 | `audit` | Checks policy health, references, and logging/privacy settings | No |
 | `inventory` | Lists current Gateway list usage and creates a report | No, with the default `probe_count=0` |
