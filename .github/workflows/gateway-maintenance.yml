@@ -116,7 +116,7 @@ jobs:
           python -u check_gateway_quota.py --probe-count "${{ github.event_name == 'workflow_dispatch' && inputs.probe_count || '0' }}"
       - name: Upload inventory report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: gateway-inventory-${{ github.run_id }}
           path: gateway_quota_report.json
