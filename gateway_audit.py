@@ -6,9 +6,7 @@ import re
 import sys
 
 from cloudflare_api import CloudflareClient
-
-POLICY_NAME = "Hagezi Pro++"
-LIST_PREFIX = "Hagezi_Pro++_List_"
+from gateway_config import GATEWAY_LIST_ID_RE, LIST_PREFIX, POLICY_NAME
 
 
 def main() -> int:
@@ -33,11 +31,11 @@ def main() -> int:
     ]
 
     policy_refs = set(
-        re.findall(r"\$([0-9a-fA-F-]{36})", (policy or {}).get("traffic") or "")
+        GATEWAY_LIST_ID_RE.findall((policy or {}).get("traffic") or "")
     )
     all_refs = set()
     for rule in rules:
-        all_refs.update(re.findall(r"\$([0-9a-fA-F-]{36})", rule.get("traffic") or ""))
+        all_refs.update(GATEWAY_LIST_ID_RE.findall(rule.get("traffic") or ""))
 
     missing_refs = sorted(policy_refs - {item.get("id") for item in lists})
     unreferenced_managed = sorted(

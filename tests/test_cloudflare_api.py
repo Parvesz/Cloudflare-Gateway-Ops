@@ -44,7 +44,7 @@ class SharedClientTests(unittest.TestCase):
             "account-id", "token", session=session, max_retries=2
         )
         with patch("cloudflare_api.time.sleep"):
-            response = client.request("GET", "/lists")
+            response = client.request("GET", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(session.request.call_count, 2)
 
@@ -56,7 +56,7 @@ class SharedClientTests(unittest.TestCase):
             "account-id", "token", session=session, max_retries=3
         )
         with self.assertRaises(requests.Timeout):
-            client.request("POST", "/lists", json={"name": "temporary"})
+            client.request("POST", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists", json={"name": "temporary"})
         self.assertEqual(session.request.call_count, 1)
 
     def test_legacy_updater_can_explicitly_retry_writes(self):
@@ -74,7 +74,7 @@ class SharedClientTests(unittest.TestCase):
             retry_writes=True,
         )
         with patch("cloudflare_api.time.sleep"):
-            response = client.request("POST", "/lists", json={"name": "list"})
+            response = client.request("POST", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists", json={"name": "list"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(session.request.call_count, 2)
 
@@ -90,7 +90,7 @@ class SharedClientTests(unittest.TestCase):
         )
         client = CloudflareClient("account-id", "token", session=session, max_retries=1)
         with self.assertRaises(CloudflareAPIError) as caught:
-            client.request_json("GET", "/lists")
+            client.request_json("GET", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists")
         self.assertEqual(caught.exception.status, 400)
         self.assertIn("Invalid request", str(caught.exception))
 
@@ -150,7 +150,7 @@ class AsyncRetrySafetyTests(unittest.IsolatedAsyncioTestCase):
         with patch("cloudflare_api.asyncio.sleep") as sleep:
             with self.assertRaisesRegex(RuntimeError, "write may already have succeeded"):
                 await async_api_request(
-                    session, "POST", "/lists", {"name": "probe"}, retries=3
+                    session, "POST", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists", {"name": "probe"}, retries=3
                 )
         self.assertEqual(len(session.calls), 1)
         sleep.assert_not_awaited()
@@ -162,7 +162,7 @@ class AsyncRetrySafetyTests(unittest.IsolatedAsyncioTestCase):
         ])
         with patch("cloudflare_api.asyncio.sleep") as sleep:
             result = await async_api_request(
-                session, "GET", "/lists", retries=2, backoff_factor=0
+                session, "GET", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists", retries=2, backoff_factor=0
             )
         self.assertEqual(result["status"], 200)
         self.assertEqual(len(session.calls), 2)
@@ -175,7 +175,7 @@ class AsyncRetrySafetyTests(unittest.IsolatedAsyncioTestCase):
         ])
         with patch("cloudflare_api.asyncio.sleep") as sleep:
             result = await async_api_request(
-                session, "PATCH", "/lists/list-id", {"append": []}, retries=3
+                session, "PATCH", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists/list-id", {"append": []}, retries=3
             )
         self.assertEqual(result["status"], 500)
         self.assertEqual(len(session.calls), 1)
@@ -188,7 +188,7 @@ class AsyncRetrySafetyTests(unittest.IsolatedAsyncioTestCase):
         ])
         with patch("cloudflare_api.asyncio.sleep") as sleep:
             result = await async_api_request(
-                session, "POST", "/lists", {"name": "probe"}, retries=2
+                session, "POST", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists", {"name": "probe"}, retries=2
             )
         self.assertEqual(result["status"], 200)
         self.assertEqual(len(session.calls), 2)

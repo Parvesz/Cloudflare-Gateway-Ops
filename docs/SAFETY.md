@@ -15,6 +15,7 @@ A matching list name alone is not enough to prove ownership. Lists without a rec
 - Policies other than the managed policy are not edited or reordered.
 - Manually created lists are not maintained by the updater.
 - Cleanup checks references from other policies and skips lists still used elsewhere.
+- The updater fails closed before mutation if a list it needs to patch is also referenced by another policy. It does not try to rewrite shared list contents.
 - If the managed policy cannot be deleted, cleanup does not proceed to delete the list data underneath it.
 
 ## Scheduled write operation
@@ -28,6 +29,8 @@ Choose `dry_run` in the manual maintenance workflow to calculate the updater's p
 Dry-run mode is enforced inside both the synchronous and asynchronous Cloudflare request wrappers. Every method other than GET, HEAD, and OPTIONS is rejected before the Cloudflare request helper is called. The preview writes only a local JSON report, which GitHub Actions uploads as an artifact. No Cloudflare list or policy is created, edited, or deleted.
 
 The manual workflow defaults to `dry_run`. Review its `gateway-dry-run-plan` artifact before choosing the real `update` task. The preview is a snapshot: Gateway state or the upstream source may change between preview and update.
+
+If a policy update fails after list changes, the updater attempts to restore the previous managed policy first. It only compensates list patches and removes newly-created lists after the previous policy state is confirmed. If policy restoration cannot be confirmed, it preserves list data and stops for manual reconciliation.
 
 The weekly audit and inventory tasks are read-only when `probe_count=0`.
 
@@ -43,4 +46,4 @@ The cleanup workflow is an uninstall tool. It can delete the managed HaGeZi Pro+
 
 ## Fail-closed behavior
 
-The updater validates its downloaded source, checks unexpected source reductions, checks projected list usage, verifies policy references, and stops on API or validation failures. Do not increase limits or disable source checks merely to bypass an error.
+The shared authenticated API client accepts only HTTPS requests to `api.cloudflare.com` under `/client/v4/`; arbitrary absolute URLs are rejected before a request is sent. The updater validates its downloaded source, checks unexpected source reductions, checks projected list usage, verifies policy references, and stops on API or validation failures. Do not increase limits or disable source checks merely to bypass an error.

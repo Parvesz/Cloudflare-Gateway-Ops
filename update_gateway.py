@@ -16,6 +16,8 @@ import math
 from typing import Dict, List, Optional
 from datetime import datetime
 
+from gateway_config import BLOCKLISTS, GATEWAY_LIST_ID_RE
+
 from cloudflare_api import (
     CloudflareClient,
     async_api_request as shared_async_api_request,
@@ -144,20 +146,8 @@ cloudflare_client = CloudflareClient(
 )
 session = cloudflare_client.session
 
-# Blocklists configuration with explicit priorities
-# Priority order (lower number = higher priority):
-# 1-9999: Reserved for custom policies (Allow Rules, Content Blocking, etc.)
-# 10000+: Hagezi filters (ordered by importance)
-blocklists: List[Dict[str, str]] = [
-    {
-        "name": "Hagezi Pro++",
-        "url": "https://hagezi-mirror.dnsbunker.org/wildcard/pro.plus-onlydomains.txt",
-        "backup_url1": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro.plus-onlydomains.txt",
-        "backup_url2": "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/pro.plus-onlydomains.txt",
-        "backup_url3": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro.plus-onlydomains.txt",
-        "priority": 10000
-    }
-]
+# Shared policy and source configuration is defined in gateway_config.py.
+blocklists = BLOCKLISTS
 
 # Version tracking functions
 def extract_version_from_description(description: str) -> Optional[str]:
@@ -210,7 +200,6 @@ def fetch_blocklist_version(url: str, backup_url1: Optional[str], backup_url2: O
             # Use iter_lines to handle gzip/encoding correctly and avoid downloading full file
             with requests.get(fetch_url, timeout=REQUEST_TIMEOUT, stream=True) as response:
                 if response.status_code == 200:
-                    response.raise_for_status()
                     # Scan first 15 lines for version info (most headers are at the top)
                     for i, line in enumerate(response.iter_lines(decode_unicode=True)):
                         if i > 15:
@@ -420,8 +409,15 @@ def referenced_list_ids(rules: List[Dict], excluded_policy_ids: Optional[set] = 
         if rule.get('id') in excluded:
             continue
         traffic = rule.get('traffic') or ''
-        referenced.update(re.findall(r'\$([0-9a-fA-F-]{32,36})', traffic))
+        referenced.update(GATEWAY_LIST_ID_RE.findall(traffic))
     return referenced
+
+
+def shared_list_ids_to_patch(
+    patches: Dict, other_policy_refs: set
+) -> List[str]:
+    """Return list IDs this updater must not patch because another policy uses them."""
+    return sorted(set(patches).intersection(other_policy_refs))
 
 
 def policy_health_issues(
@@ -439,7 +435,7 @@ def policy_health_issues(
     if not traffic:
         issues.append("traffic expression is empty")
     expected_refs = {str(value) for value in list_ids if value}
-    found_refs = set(re.findall(r'\$([0-9a-fA-F-]{36})', traffic))
+    found_refs = set(GATEWAY_LIST_ID_RE.findall(traffic))
     if expected_refs != found_refs:
         issues.append("policy list references do not match updater-owned lists")
     if expected_precedence is not None and rule.get('precedence') != expected_precedence:
@@ -847,8 +843,8 @@ def policy_response_matches(actual: Optional[Dict], expected: Dict) -> bool:
         return False
     if actual.get('precedence') != expected.get('precedence'):
         return False
-    expected_refs = set(re.findall(r'\$([0-9a-fA-F-]{36})', expected.get('traffic', '')))
-    returned_refs = set(re.findall(r'\$([0-9a-fA-F-]{36})', actual.get('traffic', '')))
+    expected_refs = set(GATEWAY_LIST_ID_RE.findall(expected.get('traffic', '')))
+    returned_refs = set(GATEWAY_LIST_ID_RE.findall(actual.get('traffic', '')))
     return bool(expected_refs) and expected_refs == returned_refs
 
 
@@ -1110,6 +1106,19 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
     other_policy_refs = referenced_list_ids(cached_rules, excluded_policy_ids={
         rule.get('id') for rule in cached_rules if rule.get('name') == policy_name
     })
+
+    # A list shared with another policy is outside this updater's exclusive
+    # control. Fail closed before any mutation if this run would patch it.
+    shared_lists_to_patch = shared_list_ids_to_patch(patches, other_policy_refs)
+    if shared_lists_to_patch:
+        shared_names = [
+            item.get("name", item.get("id"))
+            for item in existing_lists if item.get("id") in shared_lists_to_patch
+        ]
+        raise RuntimeError(
+            "Refusing to update because managed lists are referenced by other "
+            "Gateway policies: " + ", ".join(shared_names)
+        )
 
     if DRY_RUN:
         list_by_id = {item['id']: item for item in existing_lists}
@@ -1397,9 +1406,83 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
     # Update/Create Policy FIRST (this removes references to empty lists)
     policy_success = update_policy_for_filter(filter_config, final_list_ids, len(target_domains), cached_rules, current_version)
     
-    # Now delete empty lists after policy no longer references them
+    # If policy advancement failed after list mutations, restore the prior
+    # policy first. Only after that restoration is verified may list contents
+    # be compensated and newly-created lists removed. If restoration cannot be
+    # confirmed, preserve list data and stop for manual reconciliation.
     if not policy_success:
-        return {'success': False, 'filter': filter_name}
+        existing_policy = next(
+            (item for item in cached_rules if item.get("name") == policy_name),
+            None,
+        )
+        policy_restored = False
+        if existing_policy and is_managed_policy(existing_policy, filter_name):
+            original_payload = {
+                key: existing_policy.get(key)
+                for key in ("action", "description", "enabled", "filters", "name", "precedence", "traffic")
+                if key in existing_policy
+            }
+
+            async def restore_previous_policy():
+                async with aiohttp.ClientSession(headers=headers) as client:
+                    return await async_update_policy(
+                        client, existing_policy["id"], original_payload
+                    )
+
+            policy_restored = asyncio.run(restore_previous_policy())
+        elif existing_policy is None:
+            # First-run POST may have committed even if its response was lost.
+            # Reconcile by reading policy state before deciding whether list
+            # compensation is safe.
+            try:
+                latest_rules = get_all_paginated(f"{base_url}/rules")
+                observed_policy = next(
+                    (item for item in latest_rules if item.get("name") == policy_name),
+                    None,
+                )
+                if observed_policy is None:
+                    policy_restored = True
+                elif is_managed_policy(observed_policy, filter_name):
+                    response = api_request(
+                        "DELETE", f"{base_url}/rules/{observed_policy['id']}"
+                    )
+                    check_api_response(response, f"removing partially-created policy {policy_name}")
+                    verify_rules = get_all_paginated(f"{base_url}/rules")
+                    policy_restored = not any(
+                        item.get("id") == observed_policy.get("id")
+                        for item in verify_rules
+                    )
+            except Exception as recovery_error:
+                logger.error(
+                    "Could not reconcile a possibly-created first-run policy: %s",
+                    recovery_error,
+                )
+
+        if not policy_restored:
+            raise RuntimeError(
+                "Policy update failed after list mutations, and the previous "
+                "policy state could not be confirmed restored. List data was "
+                "left in place to avoid breaking a possibly-updated policy. "
+                "Inspect Gateway policy and list state before another update."
+            )
+
+        rollback_failures = asyncio.run(rollback_patches(successfully_patched))
+        deleted_new = 0
+        if new_list_ids:
+            created_for_cleanup = [
+                {"id": list_id, "name": f"new managed list {list_id}"}
+                for list_id in new_list_ids
+            ]
+            deleted_new = asyncio.run(async_delete_lists_batch(created_for_cleanup))
+        if rollback_failures or deleted_new != len(new_list_ids):
+            raise RuntimeError(
+                "Policy update failed; previous policy was restored, but "
+                f"compensation was incomplete. List rollback failures: "
+                f"{rollback_failures}; new lists removed: {deleted_new}/{len(new_list_ids)}."
+            )
+        return {"success": False, "filter": filter_name, "rolled_back": True}
+
+    # Now delete empty lists after policy no longer references them
 
     if lists_to_delete:
         logger.info(f"Deleting {len(lists_to_delete)} empty lists after policy verification...")

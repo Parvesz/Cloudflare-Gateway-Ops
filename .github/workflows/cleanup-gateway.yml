@@ -2,6 +2,11 @@ name: Cloudflare Gateway Cleanup
 
 on:
   workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Type DELETE CLOUDFLARE GATEWAY OPS RESOURCES to confirm'
+        required: true
+        type: string
 
 concurrency:
   group: cloudflare-gateway-resource-writes
@@ -32,4 +37,5 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLEANUP_CONFIRMATION: ${{ inputs.confirmation }}
         run: python -u cleanup_gateway.py

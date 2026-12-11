@@ -3,6 +3,7 @@
 
 import asyncio
 import logging
+import os
 import sys
 
 from update_gateway import (
@@ -22,8 +23,18 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(message)s')
 logger = logging.getLogger(__name__)
 
 
+CLEANUP_CONFIRMATION = "DELETE CLOUDFLARE GATEWAY OPS RESOURCES"
+
+
 async def main() -> bool:
     ensure_credentials()
+    supplied_confirmation = os.environ.get("CLEANUP_CONFIRMATION", "")
+    if supplied_confirmation != CLEANUP_CONFIRMATION:
+        logger.error(
+            "Cleanup blocked. Set CLEANUP_CONFIRMATION exactly to: %s",
+            CLEANUP_CONFIRMATION,
+        )
+        return False
     logger.warning(
         "Only updater-owned HaGeZi resources will be removed. "
         "Other Gateway policies and manually-created lists are preserved."
