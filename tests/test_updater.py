@@ -1,3 +1,4 @@
+import asyncio
 import os
 import unittest
 from unittest.mock import Mock, patch
@@ -50,6 +51,65 @@ class EnvironmentConfigTests(unittest.TestCase):
         self.assertEqual(updater.bounded_retry_delay("invalid", 5), 5)
         self.assertEqual(updater.bounded_retry_delay(None, 5), 5)
 
+
+
+class AmbiguousListPatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ambiguous_patch_is_verified_when_all_changes_are_present(self):
+        async def fake_request(session, method, url, data=None, **kwargs):
+            if method == "PATCH":
+                raise RuntimeError("write response was lost")
+            return {
+                "status": 200,
+                "data": {
+                    "success": True,
+                    "result": [
+                        {"value": "kept.example"},
+                        {"value": "added.example"},
+                    ],
+                    "result_info": {"total_count": 2},
+                },
+            }
+
+        with patch.object(updater, "async_api_request", side_effect=fake_request):
+            result = await updater.async_patch_list(
+                object(),
+                asyncio.Semaphore(1),
+                "list-id",
+                "Hagezi_Pro++_List_1",
+                ["removed.example"],
+                ["added.example"],
+            )
+
+        self.assertIs(result, True)
+
+    async def test_ambiguous_partial_patch_is_marked_for_rollback(self):
+        async def fake_request(session, method, url, data=None, **kwargs):
+            if method == "PATCH":
+                raise RuntimeError("write response was lost")
+            return {
+                "status": 200,
+                "data": {
+                    "success": True,
+                    "result": [
+                        {"value": "kept.example"},
+                        {"value": "added.example"},
+                        {"value": "removed.example"},
+                    ],
+                    "result_info": {"total_count": 3},
+                },
+            }
+
+        with patch.object(updater, "async_api_request", side_effect=fake_request):
+            result = await updater.async_patch_list(
+                object(),
+                asyncio.Semaphore(1),
+                "list-id",
+                "Hagezi_Pro++_List_1",
+                ["removed.example"],
+                ["added.example"],
+            )
+
+        self.assertIsNone(result)
 
 
 class RequestSafetyTests(unittest.TestCase):

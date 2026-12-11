@@ -684,38 +684,110 @@ async def async_get_list_items(
 
     return all_items
 
-async def async_patch_list(session: aiohttp.ClientSession, semaphore: asyncio.Semaphore,
-                          list_id: str, list_name: str, remove: List[str], append: List[str]) -> bool:
-    """Patch a list by removing and/or appending items."""
+async def async_patch_list(
+    session: aiohttp.ClientSession,
+    semaphore: asyncio.Semaphore,
+    list_id: str,
+    list_name: str,
+    remove: List[str],
+    append: List[str],
+) -> Optional[bool]:
+    """Patch a list; return None when a write may have committed ambiguously.
+
+    On an ambiguous transport/5xx outcome, read the list back. A fully verified
+    result is accepted. Any partial or unverifiable outcome is marked uncertain
+    so the caller can include this list in its compensating rollback.
+    """
     if not remove and not append:
         return True
-        
-    async with semaphore:
+
+    payload = {}
+    if remove:
+        payload["remove"] = remove
+    if append:
+        payload["append"] = [{"value": domain} for domain in append]
+
+    url = f"{base_url}/lists/{list_id}"
+    try:
+        async with semaphore:
+            result = await async_api_request(session, "PATCH", url, payload)
+    except Exception as exc:
+        logger.warning(
+            "⚠️ Patch response for %s is ambiguous; verifying remote state: %s",
+            list_name, exc,
+        )
         try:
-            payload = {}
-            if remove:
-                payload['remove'] = remove
-            if append:
-                payload['append'] = [{'value': domain} for domain in append]
-                
-            url = f"{base_url}/lists/{list_id}"
-            result = await async_api_request(session, 'PATCH', url, payload)
-            
-            if result['status'] == 200 and result.get('data', {}).get('success') is True:
-                logger.info(f"  ♻️ Patched {list_name}: -{len(remove)} / +{len(append)}")
-                await asyncio.sleep(API_DELAY)
-                return True
-            elif result['status'] == 400:
-                err_data = result.get('data', {})
-                logger.warning(f"  ⚠️ Patch rejected for {list_name}: {result['status']} - {err_data}")
-                return False
-            else:
-                err_detail = result.get('data', {})
-                logger.warning(f"  ⚠️ Failed to patch {list_name}: {result['status']} - {err_detail}")
-                return False
-        except Exception as e:
-            logger.error(f"  🚫 Error patching {list_name}: {e}")
-            return False
+            remote_values = set(
+                await async_get_list_items(session, semaphore, list_id)
+            )
+        except Exception as verify_error:
+            logger.error(
+                "🚫 Could not verify ambiguous patch for %s: %s",
+                list_name, verify_error,
+            )
+            return None
+
+        fully_applied = (
+            all(value in remote_values for value in append)
+            and all(value not in remote_values for value in remove)
+        )
+        if fully_applied:
+            logger.info(
+                "✅ Ambiguous patch for %s was verified by reading the list back.",
+                list_name,
+            )
+            return True
+        logger.error(
+            "⚠️ Patch outcome for %s is partial or unknown; caller must roll it back.",
+            list_name,
+        )
+        return None
+
+    if result["status"] == 200 and result.get("data", {}).get("success") is True:
+        logger.info(f"  ♻️ Patched {list_name}: -{len(remove)} / +{len(append)}")
+        await asyncio.sleep(API_DELAY)
+        return True
+
+    if result["status"] >= 500:
+        # A server error does not prove the write was rejected.
+        try:
+            remote_values = set(
+                await async_get_list_items(session, semaphore, list_id)
+            )
+        except Exception as verify_error:
+            logger.error(
+                "🚫 Could not verify server-error patch for %s: %s",
+                list_name, verify_error,
+            )
+            return None
+        fully_applied = (
+            all(value in remote_values for value in append)
+            and all(value not in remote_values for value in remove)
+        )
+        if fully_applied:
+            logger.info(
+                "✅ Server-error patch for %s was verified by reading the list back.",
+                list_name,
+            )
+            return True
+        logger.error(
+            "⚠️ Server-error patch for %s is partial or unknown; rollback is required.",
+            list_name,
+        )
+        return None
+
+    if result["status"] == 400 or result["status"] == 429:
+        logger.warning(
+            "⚠️ Patch rejected for %s: %s - %s",
+            list_name, result["status"], result.get("data", {}),
+        )
+        return False
+
+    logger.warning(
+        "⚠️ Patch failed for %s: %s - %s",
+        list_name, result.get("status"), result.get("data", {}),
+    )
+    return False
 
 async def async_update_policy(session: aiohttp.ClientSession, policy_id: str,
                               policy_data: Dict) -> bool:
@@ -1044,14 +1116,31 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
                     patch_data['remove'], patch_data['append']
                 ))
             results = await asyncio.gather(*tasks)
-        successful_ids = [list_id for list_id, ok in zip(patch_ids, results) if ok]
+        # An uncertain patch may have changed the remote list. Include it in
+        # the compensating rollback, but never continue to policy advancement.
+        successful_ids = [
+            list_id for list_id, result in zip(patch_ids, results)
+            if result is True
+        ]
+        rollback_ids = [
+            list_id for list_id, result in zip(patch_ids, results)
+            if result is True or result is None
+        ]
         failed_names = [
             next((item['name'] for item in existing_lists if item['id'] == list_id), list_id)
-            for list_id, ok in zip(patch_ids, results) if not ok
+            for list_id, result in zip(patch_ids, results)
+            if result is False or result is None
+        ]
+        ambiguous_names = [
+            next((item['name'] for item in existing_lists if item['id'] == list_id), list_id)
+            for list_id, result in zip(patch_ids, results)
+            if result is None
         ]
         if failed_names:
-            rollback_failures = await rollback_patches(successful_ids)
+            rollback_failures = await rollback_patches(rollback_ids)
             details = "List patch failures: " + ", ".join(failed_names)
+            if ambiguous_names:
+                details += "; ambiguous patch outcomes were included in rollback: " + ", ".join(ambiguous_names)
             if rollback_failures:
                 details += "; rollback failed for list IDs: " + ", ".join(rollback_failures)
             raise RuntimeError(details + "; policy was not advanced.")
