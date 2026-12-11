@@ -200,7 +200,6 @@ def fetch_blocklist_version(url: str, backup_url1: Optional[str], backup_url2: O
             # Use iter_lines to handle gzip/encoding correctly and avoid downloading full file
             with requests.get(fetch_url, timeout=REQUEST_TIMEOUT, stream=True) as response:
                 if response.status_code == 200:
-                    response.raise_for_status()
                     # Scan first 15 lines for version info (most headers are at the top)
                     for i, line in enumerate(response.iter_lines(decode_unicode=True)):
                         if i > 15:
@@ -412,6 +411,13 @@ def referenced_list_ids(rules: List[Dict], excluded_policy_ids: Optional[set] = 
         traffic = rule.get('traffic') or ''
         referenced.update(GATEWAY_LIST_ID_RE.findall(traffic))
     return referenced
+
+
+def shared_list_ids_to_patch(
+    patches: Dict, other_policy_refs: set
+) -> List[str]:
+    """Return list IDs this updater must not patch because another policy uses them."""
+    return sorted(set(patches).intersection(other_policy_refs))
 
 
 def policy_health_issues(
@@ -1103,7 +1109,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
 
     # A list shared with another policy is outside this updater's exclusive
     # control. Fail closed before any mutation if this run would patch it.
-    shared_lists_to_patch = sorted(set(patches).intersection(other_policy_refs))
+    shared_lists_to_patch = shared_list_ids_to_patch(patches, other_policy_refs)
     if shared_lists_to_patch:
         shared_names = [
             item.get("name", item.get("id"))
@@ -1424,6 +1430,33 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
                     )
 
             policy_restored = asyncio.run(restore_previous_policy())
+        elif existing_policy is None:
+            # First-run POST may have committed even if its response was lost.
+            # Reconcile by reading policy state before deciding whether list
+            # compensation is safe.
+            try:
+                latest_rules = get_all_paginated(f"{base_url}/rules")
+                observed_policy = next(
+                    (item for item in latest_rules if item.get("name") == policy_name),
+                    None,
+                )
+                if observed_policy is None:
+                    policy_restored = True
+                elif is_managed_policy(observed_policy, filter_name):
+                    response = api_request(
+                        "DELETE", f"{base_url}/rules/{observed_policy['id']}"
+                    )
+                    check_api_response(response, f"removing partially-created policy {policy_name}")
+                    verify_rules = get_all_paginated(f"{base_url}/rules")
+                    policy_restored = not any(
+                        item.get("id") == observed_policy.get("id")
+                        for item in verify_rules
+                    )
+            except Exception as recovery_error:
+                logger.error(
+                    "Could not reconcile a possibly-created first-run policy: %s",
+                    recovery_error,
+                )
 
         if not policy_restored:
             raise RuntimeError(
