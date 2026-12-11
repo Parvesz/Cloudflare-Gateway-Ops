@@ -1,6 +1,8 @@
 name: Cloudflare Gateway Maintenance
 
 on:
+  push:
+    branches: [main]
   # Routine updater: every three hours (UTC).
   # Weekly read-only checks: Monday at 08:30 UTC.
   schedule:
