@@ -74,6 +74,8 @@ Use the read-only inventory first to understand your current usage. Only set a h
 
 Cloudflare limits can vary by account or plan. Do not copy another person's quota value without testing your own account.
 
+**Important:** leaving this value at `0` prevents the updater from creating additional lists. That is the safest default, but a fresh installation or a source that needs more chunks may not complete its first synchronization until you set a verified account-specific ceiling.
+
 ### 4. Run the first update
 
 1. Open the repository's **Actions** tab.
@@ -86,6 +88,20 @@ Cloudflare limits can vary by account or plan. Do not copy another person's quot
 The first update may create the managed DNS policy and the custom lists it needs. Review the workflow output and your Cloudflare Gateway dashboard to confirm the result.
 
 That's it. You do not need to keep your computer on. GitHub runs the scheduled work for you.
+
+## Moving from the previous repository
+
+This repository recognizes the ownership descriptions used by the earlier `Cloudflare-Gateway-Adblock-Updater` project, so it can continue maintaining the existing HaGeZi Pro++ policy and lists.
+
+Before enabling scheduled runs here:
+
+1. Open the old repository: [Cloudflare-Gateway-Adblock-Updater](https://github.com/Parvesz/Cloudflare-Gateway-Adblock-Updater).
+2. Disable its scheduled `Cloudflare Gateway Maintenance` workflow, or disable Actions for that old repository.
+3. Add the Cloudflare secrets to this repository and configure its list-growth ceiling.
+4. Run the new repository's manual `audit` task first, then run `update` after checking the audit output.
+5. Confirm that the new workflow succeeds before relying on its schedule.
+
+Do not let both repositories run their scheduled updater at the same time. Both are designed to manage the same Gateway policy and list names.
 
 ## Automatic schedule
 
