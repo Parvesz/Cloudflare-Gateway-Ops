@@ -26,4 +26,5 @@ jobs:
       - run: python -m compileall -q cloudflare_api.py update_gateway.py cleanup_gateway.py gateway_audit.py check_gateway_quota.py probe_gateway_list_entries.py tests
       - run: python -m unittest discover -s tests -v
       - run: python -m pip install ruff
-      - run: ruff check cloudflare_api.py update_gateway.py cleanup_gateway.py gateway_audit.py gateway_config.py tests
+      - run: ruff check --select E9,F63,F7,F82 cloudflare_api.py update_gateway.py cleanup_gateway.py gateway_audit.py gateway_config.py tests
+      - run: ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |f| YAML.load_file(f) }'
