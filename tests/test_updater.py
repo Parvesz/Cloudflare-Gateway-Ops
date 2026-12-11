@@ -1,0 +1,268 @@
+import os
+import unittest
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("CLOUDFLARE_API_TOKEN", "unit-test-token")
+os.environ.setdefault("CLOUDFLARE_ACCOUNT_ID", "00000000000000000000000000000000")
+
+import update_gateway as updater
+
+
+class EnvironmentConfigTests(unittest.TestCase):
+    def test_integer_environment_validation(self):
+        self.assertEqual(updater._env_int("UNIT_TEST_INTEGER", 7, minimum=1), 7)
+        os.environ["UNIT_TEST_INTEGER"] = "not-an-int"
+        try:
+            with self.assertRaisesRegex(ValueError, "UNIT_TEST_INTEGER must be an integer"):
+                updater._env_int("UNIT_TEST_INTEGER", 7)
+        finally:
+            os.environ.pop("UNIT_TEST_INTEGER", None)
+
+    def test_float_environment_range_validation(self):
+        os.environ["UNIT_TEST_FLOAT"] = "101"
+        try:
+            with self.assertRaisesRegex(ValueError, "must be at most 100"):
+                updater._env_float("UNIT_TEST_FLOAT", 50, minimum=0, maximum=100)
+        finally:
+            os.environ.pop("UNIT_TEST_FLOAT", None)
+
+    def test_float_environment_rejects_non_finite_values(self):
+        for raw in ("nan", "inf", "-inf"):
+            os.environ["UNIT_TEST_FLOAT"] = raw
+            try:
+                with self.subTest(raw=raw):
+                    with self.assertRaisesRegex(ValueError, "must be a finite number"):
+                        updater._env_float("UNIT_TEST_FLOAT", 50, minimum=0, maximum=100)
+            finally:
+                os.environ.pop("UNIT_TEST_FLOAT", None)
+
+    def test_boolean_environment_requires_explicit_value(self):
+        os.environ["UNIT_TEST_BOOL"] = "yes"
+        try:
+            with self.assertRaisesRegex(ValueError, "must be 'true' or 'false'"):
+                updater._env_bool("UNIT_TEST_BOOL", False)
+        finally:
+            os.environ.pop("UNIT_TEST_BOOL", None)
+
+    def test_retry_after_is_capped_and_invalid_values_fall_back(self):
+        self.assertEqual(updater.bounded_retry_delay("999999", 5), updater.MAX_RETRY_DELAY_SECONDS)
+        self.assertEqual(updater.bounded_retry_delay("-10", 5), 0)
+        self.assertEqual(updater.bounded_retry_delay("invalid", 5), 5)
+        self.assertEqual(updater.bounded_retry_delay(None, 5), 5)
+
+
+class DomainParserTests(unittest.TestCase):
+    def test_normalizes_case_and_trailing_dot(self):
+        domains, version = updater.parse_blocklist(
+            "# Version: 2026.12.04\nExample.COM\nexample.com.\nnot a domain\n"
+        )
+        self.assertEqual(domains, {"example.com"})
+        self.assertEqual(version, "2026.12.04")
+
+    def test_rejects_empty_or_small_source(self):
+        with self.assertRaises(ValueError):
+            updater.validate_blocklist_size(set(), 0, minimum_domain_count=1)
+        with self.assertRaises(ValueError):
+            updater.validate_blocklist_size(
+                {"one.example"}, 0, minimum_domain_count=2
+            )
+
+    def test_large_shrink_requires_explicit_override(self):
+        with self.assertRaises(ValueError):
+            updater.validate_blocklist_size(
+                {"one.example"},
+                100,
+                minimum_domain_count=1,
+                max_shrink_percent=50,
+                allow_large_shrink=False,
+            )
+        updater.validate_blocklist_size(
+            {"one.example"},
+            100,
+            minimum_domain_count=1,
+            max_shrink_percent=50,
+            allow_large_shrink=True,
+        )
+
+
+class OwnershipTests(unittest.TestCase):
+    def test_recognizes_legacy_and_new_lists(self):
+        self.assertTrue(updater.is_managed_list(
+            {
+                "name": "Hagezi_Pro++_List_1",
+                "description": "Hagezi Pro++ Chunk 1/246",
+            },
+            "Hagezi Pro++",
+        ))
+        self.assertTrue(updater.is_managed_list(
+            {
+                "name": "Hagezi_Pro++_List_2",
+                "description": "Cloudflare-Gateway-Adblock-Updater; Hagezi Pro++ Chunk 2/246",
+            },
+            "Hagezi Pro++",
+        ))
+        self.assertTrue(updater.is_managed_list(
+            {
+                "name": "Hagezi_Pro++_List_4",
+                "description": "Cloudflare-Gateway-Ops; Hagezi Pro++ Chunk 4/246",
+            },
+            "Hagezi Pro++",
+        ))
+        self.assertFalse(updater.is_managed_list(
+            {
+                "name": "Hagezi_Pro++_List_3",
+                "description": "Created manually",
+            },
+            "Hagezi Pro++",
+        ))
+
+    def test_policy_ownership_is_exact(self):
+        self.assertTrue(updater.is_managed_policy(
+            {
+                "name": "Hagezi Pro++",
+                "description": "Block domains from Hagezi Pro++ (246 lists, 245753 domains)",
+            },
+            "Hagezi Pro++",
+        ))
+        self.assertFalse(updater.is_managed_policy(
+            {
+                "name": "Hagezi Pro++",
+                "description": "Personal policy",
+            },
+            "Hagezi Pro++",
+        ))
+        self.assertFalse(updater.is_managed_policy(
+            {
+                "name": "Block - Gambling",
+                "description": "Cloudflare-Gateway-Adblock-Updater",
+            },
+            "Hagezi Pro++",
+        ))
+
+
+class PolicyHealthTests(unittest.TestCase):
+    def test_detects_policy_drift(self):
+        list_id = "12345678-1234-1234-1234-123456789012"
+        policy = {
+            "name": "Hagezi Pro++",
+            "action": "block",
+            "enabled": True,
+            "filters": ["dns"],
+            "precedence": 10000,
+            "traffic": "any(dns.domains[*] in $12345678-1234-1234-1234-123456789012)",
+        }
+        self.assertEqual(
+            updater.policy_health_issues(
+                policy, "Hagezi Pro++", [list_id], 10000
+            ),
+            [],
+        )
+
+        policy["enabled"] = False
+        issues = updater.policy_health_issues(
+            policy, "Hagezi Pro++", [list_id], 10000
+        )
+        self.assertIn("policy is disabled", issues)
+
+    def test_policy_write_response_must_match_expected_list_refs(self):
+        expected = {
+            "name": "Hagezi Pro++",
+            "action": "block",
+            "enabled": True,
+            "filters": ["dns"],
+            "precedence": 10000,
+            "traffic": "any(dns.domains[*] in $12345678-1234-1234-1234-123456789012)",
+        }
+        self.assertTrue(updater.policy_response_matches(expected, expected))
+        wrong = dict(expected, enabled=False)
+        self.assertFalse(updater.policy_response_matches(wrong, expected))
+
+    def test_projected_list_count(self):
+        self.assertEqual(updater.estimate_final_list_count(246, 3, 4), 247)
+
+    def test_quota_defaults_to_current_usage(self):
+        self.assertEqual(updater.resolve_gateway_list_limit(0, 246), 246)
+
+    def test_explicit_verified_quota_may_allow_growth(self):
+        self.assertEqual(updater.resolve_gateway_list_limit(300, 246), 300)
+
+    def test_verified_297_list_minimum_allows_growth_from_247(self):
+        self.assertEqual(updater.resolve_gateway_list_limit(297, 247), 297)
+
+    def test_quota_below_current_usage_is_rejected(self):
+        with self.assertRaises(ValueError):
+            updater.resolve_gateway_list_limit(100, 246)
+
+    def test_negative_quota_is_rejected(self):
+        with self.assertRaises(ValueError):
+            updater.resolve_gateway_list_limit(-1, 246)
+
+    def test_other_policy_list_references_are_protected(self):
+        list_id = "12345678-1234-1234-1234-123456789012"
+        rules = [
+            {"id": "managed-rule", "traffic": "any(dns.domains[*] in $" + list_id + ")"},
+            {"id": "other-rule", "traffic": "any(dns.domains[*] in $" + list_id + ")"},
+        ]
+        self.assertEqual(updater.referenced_list_ids(rules, {"managed-rule"}), {list_id})
+
+
+class PaginationTests(unittest.TestCase):
+    @staticmethod
+    def api_response(items, result_info=None):
+        payload = {"success": True, "result": items}
+        if result_info is not None:
+            payload["result_info"] = result_info
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = payload
+        return response
+
+    def test_stops_when_gateway_ignores_page_parameter(self):
+        complete_collection = [{"id": f"list-{index}"} for index in range(3)]
+        response = self.api_response(complete_collection)
+        with patch.object(updater, "api_request", return_value=response) as request:
+            result = updater.get_all_paginated("https://example.test/lists", per_page=2)
+
+        self.assertEqual(result, complete_collection)
+        self.assertEqual(request.call_count, 2)
+        self.assertIn("page=2", request.call_args.args[1])
+
+    def test_reads_real_pages_and_deduplicates_overlapping_items(self):
+        first_page = self.api_response(
+            [{"id": "one"}, {"id": "two"}],
+            {"total_count": 3, "per_page": 2},
+        )
+        second_page = self.api_response(
+            [{"id": "two"}, {"id": "three"}],
+            {"total_count": 3, "per_page": 2},
+        )
+        with patch.object(
+            updater, "api_request", side_effect=[first_page, second_page]
+        ) as request:
+            result = updater.get_all_paginated("https://example.test/lists", per_page=2)
+
+        self.assertEqual([item["id"] for item in result], ["one", "two", "three"])
+        self.assertEqual(request.call_count, 2)
+
+    def test_repeated_page_with_incomplete_total_fails_closed(self):
+        page = self.api_response(
+            [{"id": "one"}, {"id": "two"}],
+            {"total_count": 4, "per_page": 2},
+        )
+        with patch.object(updater, "api_request", return_value=page):
+            with self.assertRaisesRegex(RuntimeError, "Repeated page"):
+                updater.get_all_paginated("https://example.test/lists", per_page=2)
+
+    def test_pagination_has_a_hard_page_limit(self):
+        responses = [
+            self.api_response([{"id": "one"}]),
+            self.api_response([{"id": "two"}]),
+        ]
+        with patch.object(updater, "MAX_PAGINATION_PAGES", 2):
+            with patch.object(updater, "api_request", side_effect=responses):
+                with self.assertRaisesRegex(RuntimeError, "MAX_PAGINATION_PAGES=2"):
+                    updater.get_all_paginated("https://example.test/lists", per_page=1)
+
+
+if __name__ == "__main__":
+    unittest.main()
