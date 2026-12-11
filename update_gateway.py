@@ -1502,6 +1502,7 @@ if __name__ == "__main__":
         "filters_processed": 0,
         "total_domains": 0,
         "lists_created": 0,
+        "lists_planned": 0,
         "policies_created": 0,
         "errors": []
     }
@@ -1518,6 +1519,7 @@ if __name__ == "__main__":
                 stats["filters_processed"] += 1
                 stats["total_domains"] += result.get('domains', 0)
                 stats["lists_created"] += result.get('lists_created', 0)
+                stats["lists_planned"] += result.get('planned_lists_created', 0)
                 stats["policies_created"] += 1
                 
                 logger.info(f"🏁 Filter completed in {filter_elapsed:.1f}s")
@@ -1547,8 +1549,12 @@ if __name__ == "__main__":
     )
     logger.info(f"⏭️ Filters skipped: {len(blocklists) - len(filters_to_update)}")
     logger.info(f"🌐 Total domains: {stats['total_domains']:,}")
-    logger.info(f"🧩 New lists created: {stats['lists_created']}")
-    logger.info(f"🏛️ Policies created: {stats['policies_created']}")
+    if DRY_RUN:
+        logger.info(f"🧩 New lists that would be created: {stats['lists_planned']}")
+        logger.info(f"🏛️ Policies that would be checked/updated: {stats['policies_created']}")
+    else:
+        logger.info(f"🧩 New lists created: {stats['lists_created']}")
+        logger.info(f"🏛️ Policies created/updated: {stats['policies_created']}")
     logger.info(f"🗃️ Total lists in account: {len(cached_lists)}")
     logger.info(f"\n⏱️  Total script execution time: {script_elapsed:.1f}s")
 
