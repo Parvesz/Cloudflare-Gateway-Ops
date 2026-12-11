@@ -1,11 +1,13 @@
 import unittest
 from unittest.mock import Mock, patch
 
+import aiohttp
 import requests
 
 from cloudflare_api import (
     CloudflareAPIError,
     CloudflareClient,
+    async_api_request,
     paginate_collection,
     parse_response,
 )
@@ -102,6 +104,95 @@ class SharedClientTests(unittest.TestCase):
         response.json.return_value = ["not", "an", "object"]
         with self.assertRaisesRegex(RuntimeError, "invalid JSON object"):
             parse_response(response)
+
+
+
+class FakeAsyncResponse:
+    def __init__(self, status, payload=None, headers=None):
+        self.status = status
+        self._payload = payload or {"success": True, "result": []}
+        self.headers = headers or {}
+
+    async def json(self, content_type=None):
+        return self._payload
+
+
+class FakeAsyncRequestContext:
+    def __init__(self, response):
+        self.response = response
+
+    async def __aenter__(self):
+        return self.response
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
+class FakeAsyncSession:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.calls = []
+
+    def request(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        item = next(self.responses)
+        if isinstance(item, BaseException):
+            raise item
+        return FakeAsyncRequestContext(item)
+
+
+class AsyncRetrySafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_write_timeout_is_not_retried(self):
+        session = FakeAsyncSession([
+            aiohttp.ClientError("connection lost after request"),
+            FakeAsyncResponse(200),
+        ])
+        with patch("cloudflare_api.asyncio.sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "write may already have succeeded"):
+                await async_api_request(
+                    session, "POST", "/lists", {"name": "probe"}, retries=3
+                )
+        self.assertEqual(len(session.calls), 1)
+        sleep.assert_not_awaited()
+
+    async def test_read_only_timeout_is_retried(self):
+        session = FakeAsyncSession([
+            aiohttp.ClientError("temporary read failure"),
+            FakeAsyncResponse(200),
+        ])
+        with patch("cloudflare_api.asyncio.sleep") as sleep:
+            result = await async_api_request(
+                session, "GET", "/lists", retries=2, backoff_factor=0
+            )
+        self.assertEqual(result["status"], 200)
+        self.assertEqual(len(session.calls), 2)
+        sleep.assert_awaited_once()
+
+    async def test_write_server_error_is_not_retried(self):
+        session = FakeAsyncSession([
+            FakeAsyncResponse(500, {"success": False, "errors": [{"message": "server error"}]}),
+            FakeAsyncResponse(200),
+        ])
+        with patch("cloudflare_api.asyncio.sleep") as sleep:
+            result = await async_api_request(
+                session, "PATCH", "/lists/list-id", {"append": []}, retries=3
+            )
+        self.assertEqual(result["status"], 500)
+        self.assertEqual(len(session.calls), 1)
+        sleep.assert_not_awaited()
+
+    async def test_rate_limited_write_may_retry_after_explicit_429(self):
+        session = FakeAsyncSession([
+            FakeAsyncResponse(429, {"success": False}, {"Retry-After": "0"}),
+            FakeAsyncResponse(200),
+        ])
+        with patch("cloudflare_api.asyncio.sleep") as sleep:
+            result = await async_api_request(
+                session, "POST", "/lists", {"name": "probe"}, retries=2
+            )
+        self.assertEqual(result["status"], 200)
+        self.assertEqual(len(session.calls), 2)
+        sleep.assert_awaited_once()
 
 
 class SharedPaginationTests(unittest.TestCase):

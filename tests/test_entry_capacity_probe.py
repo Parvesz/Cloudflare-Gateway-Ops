@@ -1,6 +1,17 @@
+import argparse
+import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from probe_gateway_list_entries import GatewayAPI, ProbeError, is_capacity_rejection
+from probe_gateway_list_entries import (
+    GatewayAPI,
+    ProbeError,
+    is_capacity_rejection,
+    run_probe,
+)
 
 
 class EntryCapacityApiOperationTests(unittest.TestCase):
@@ -18,6 +29,26 @@ class EntryCapacityApiOperationTests(unittest.TestCase):
         self.assertEqual(calls[0][2], {
             "name": "probe", "type": "DOMAIN", "description": "temporary"
         })
+
+
+    def test_find_list_id_by_exact_name(self):
+        self.api.client.get_all = lambda *args, **kwargs: [
+            {"id": "other-id", "name": "other"},
+            {"id": "probe-id", "name": "unique-probe"},
+        ]
+        self.assertEqual(self.api.find_list_id_by_name("unique-probe"), "probe-id")
+
+    def test_find_list_id_refuses_duplicate_names(self):
+        self.api.client.get_all = lambda *args, **kwargs: [
+            {"id": "one", "name": "duplicate"},
+            {"id": "two", "name": "duplicate"},
+        ]
+        with self.assertRaisesRegex(ProbeError, "multiple Gateway lists"):
+            self.api.find_list_id_by_name("duplicate")
+
+    def test_find_list_id_returns_none_when_absent(self):
+        self.api.client.get_all = lambda *args, **kwargs: []
+        self.assertIsNone(self.api.find_list_id_by_name("not-created"))
 
     def test_append_uses_patch_and_value_objects(self):
         calls = []
@@ -125,6 +156,60 @@ class EntryCapacityClassificationTests(unittest.TestCase):
 
     def test_non_list_error_payload_is_not_capacity(self):
         self.assertFalse(is_capacity_rejection({"message": "Maximum list items reached"}))
+
+
+
+class EntryCapacityAmbiguousCreateCleanupTests(unittest.TestCase):
+    class FakeApi:
+        def __init__(self, recovered_id):
+            self.recovered_id = recovered_id
+            self.deleted = []
+
+        def create_list(self, name, description):
+            raise ProbeError("create response lost after submission")
+
+        def find_list_id_by_name(self, name):
+            return self.recovered_id
+
+        def delete_list(self, list_id):
+            self.deleted.append(list_id)
+            return True
+
+    def _run(self, fake_api):
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = Path(directory) / "report.json"
+            args = argparse.Namespace(
+                max_entries=100,
+                batch_size=100,
+                report=report_path,
+            )
+            env = {
+                "CLOUDFLARE_API_TOKEN": "test-token",
+                "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+                "GITHUB_RUN_ID": "test-run",
+            }
+            with patch.dict(os.environ, env):
+                with patch("probe_gateway_list_entries.GatewayAPI", return_value=fake_api):
+                    exit_code = run_probe(args)
+            return exit_code, json.loads(report_path.read_text(encoding="utf-8"))
+
+    def test_recovers_and_deletes_list_after_ambiguous_create(self):
+        api = self.FakeApi("recovered-list-id")
+        exit_code, report = self._run(api)
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(api.deleted, ["recovered-list-id"])
+        self.assertTrue(report["cleanup"]["reconciliation_attempted"])
+        self.assertTrue(report["cleanup"]["recovered_after_ambiguous_create"])
+        self.assertTrue(report["cleanup"]["success"])
+        self.assertEqual(report["list_id"], "recovered-list-id")
+
+    def test_verifies_absence_when_ambiguous_create_did_not_commit(self):
+        api = self.FakeApi(None)
+        exit_code, report = self._run(api)
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(api.deleted, [])
+        self.assertTrue(report["cleanup"]["verified_absent"])
+        self.assertTrue(report["cleanup"]["success"])
 
 
 if __name__ == "__main__":

@@ -118,7 +118,7 @@ cloudflare_client = CloudflareClient(
     max_retries=MAX_RETRIES,
     backoff_factor=BACKOFF_FACTOR,
     max_retry_delay=MAX_RETRY_DELAY_SECONDS,
-    retry_writes=True,
+    retry_writes=False,
 )
 session = cloudflare_client.session
 
@@ -307,7 +307,7 @@ def api_request(
         retries=retries,
         backoff_factor=backoff_factor,
         timeout=timeout,
-        retry_writes=True,
+        retry_writes=False,
     )
 
 

@@ -51,6 +51,22 @@ class EnvironmentConfigTests(unittest.TestCase):
         self.assertEqual(updater.bounded_retry_delay(None, 5), 5)
 
 
+
+class RequestSafetyTests(unittest.TestCase):
+    def test_updater_does_not_retry_ambiguous_write_requests(self):
+        self.assertFalse(updater.cloudflare_client.retry_writes)
+        with patch.object(
+            updater.cloudflare_client, "request", return_value=Mock()
+        ) as request:
+            updater.api_request(
+                "POST",
+                "https://example.test/lists",
+                {"name": "probe"},
+                retries=2,
+            )
+        self.assertFalse(request.call_args.kwargs["retry_writes"])
+
+
 class DomainParserTests(unittest.TestCase):
     def test_normalizes_case_and_trailing_dot(self):
         domains, version = updater.parse_blocklist(

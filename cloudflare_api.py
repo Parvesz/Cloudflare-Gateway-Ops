@@ -368,19 +368,24 @@ async def async_api_request(
     backoff_factor: int = DEFAULT_BACKOFF,
     max_retry_delay: int = DEFAULT_MAX_RETRY_DELAY,
 ) -> dict[str, Any]:
-    """Async counterpart used by the updater's concurrent list operations.
+    """Send an async request without blindly retrying ambiguous writes.
 
-    Return shape intentionally matches the updater's existing helper:
-    {"status": HTTP status, "data": decoded JSON body}.
+    Read-only requests may retry transient transport and server failures.
+    HTTP 429 responses may retry for any method because Cloudflare explicitly
+    rejected the request. Writes are never retried after transport errors or
+    5xx responses: the server may already have applied the operation.
     """
     verb = method.upper()
-    for attempt in range(1, max(1, retries) + 1):
+    safe_to_retry = verb in {"GET", "HEAD", "OPTIONS"}
+    attempts = max(1, retries)
+
+    for attempt in range(1, attempts + 1):
         try:
             kwargs: dict[str, Any] = {"timeout": aiohttp.ClientTimeout(total=timeout)}
             if data is not None:
                 kwargs["json"] = data
             async with session.request(verb, url, **kwargs) as response:
-                if response.status == 429 and attempt < retries:
+                if response.status == 429 and attempt < attempts:
                     delay = bounded_retry_delay(
                         response.headers.get("Retry-After"),
                         backoff_factor * (2 ** (attempt - 1)),
@@ -390,8 +395,16 @@ async def async_api_request(
                     await asyncio.sleep(delay)
                     continue
 
-                if response.status >= 500 and attempt < retries:
+                if (
+                    response.status >= 500
+                    and attempt < attempts
+                    and safe_to_retry
+                ):
                     delay = min(backoff_factor * (2 ** (attempt - 1)), max_retry_delay)
+                    LOG.warning(
+                        "Cloudflare returned HTTP %s for async %s; retrying in %ss.",
+                        response.status, verb, delay,
+                    )
                     await asyncio.sleep(delay)
                     continue
 
@@ -400,25 +413,16 @@ async def async_api_request(
                     raise RuntimeError(
                         f"Cloudflare returned invalid JSON for async {verb} {url}."
                     )
-
-                if response.status == 400 and verb in {"PATCH", "POST", "PUT"} and attempt < retries:
-                    errors = body.get("errors", [])
-                    if any(
-                        isinstance(item, dict)
-                        and "not found in list" in str(item.get("message", "")).lower()
-                        for item in errors
-                    ):
-                        return {"status": response.status, "data": body}
-                    delay = min(backoff_factor * (2 ** (attempt - 1)), max_retry_delay)
-                    await asyncio.sleep(delay)
-                    continue
-
                 return {"status": response.status, "data": body}
 
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
-            if attempt >= retries:
+            if not safe_to_retry or attempt >= attempts:
+                if not safe_to_retry:
+                    reason = "not retried because the write may already have succeeded"
+                else:
+                    reason = f"failed after {attempts} read-only attempt(s)"
                 raise RuntimeError(
-                    f"All async retries exhausted for {verb} {url}: {exc}"
+                    f"Async {verb} request {reason}: {exc}"
                 ) from exc
             delay = min(backoff_factor * (2 ** (attempt - 1)), max_retry_delay)
             await asyncio.sleep(delay)

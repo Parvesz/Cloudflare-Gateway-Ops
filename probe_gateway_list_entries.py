@@ -126,6 +126,32 @@ class GatewayAPI:
             )
         return str(list_id)
 
+    def find_list_id_by_name(self, name: str) -> str | None:
+        """Reconcile a possibly committed create when its response was lost."""
+        try:
+            lists = self.client.get_all("/lists", per_page=100, max_pages=100)
+        except Exception as exc:
+            raise ProbeError(
+                f"Could not reconcile temporary list {name!r} after creation: {exc}"
+            ) from exc
+
+        matches = [item for item in lists if item.get("name") == name]
+        if len(matches) > 1:
+            ids = [str(item.get("id")) for item in matches]
+            raise ProbeError(
+                f"Found multiple Gateway lists named {name!r} ({', '.join(ids)}); "
+                "refusing ambiguous cleanup."
+            )
+        if not matches:
+            return None
+
+        list_id = matches[0].get("id")
+        if not list_id:
+            raise ProbeError(
+                f"Found temporary list {name!r}, but Cloudflare returned no list ID."
+            )
+        return str(list_id)
+
     def append(self, list_id: str, values: list[str]) -> tuple[bool, dict]:
         """Append entries using the Gateway PATCH list endpoint.
 
@@ -201,7 +227,11 @@ def run_probe(args: argparse.Namespace) -> int:
         "highest_confirmed_count": 0,
         "capacity_reached": False,
         "capacity_rejection": None,
-        "cleanup": {"attempted": False, "success": None},
+        "cleanup": {
+            "attempted": False,
+            "success": None,
+            "reconciliation_attempted": False,
+        },
         "status": "running",
     }
     list_id: str | None = None
@@ -264,7 +294,30 @@ def run_probe(args: argparse.Namespace) -> int:
         report["error"] = str(exc)
         LOG.exception("Entry-capacity probe failed; capacity conclusion is unknown.")
     finally:
+        if list_id is None:
+            # A create request can succeed remotely while its response is lost.
+            # Reconcile by this run's unique name before declaring cleanup complete.
+            report["cleanup"]["reconciliation_attempted"] = True
+            try:
+                list_id = api.find_list_id_by_name(list_name)
+                if list_id is None:
+                    report["cleanup"]["verified_absent"] = True
+                    report["cleanup"]["success"] = True
+                else:
+                    report["cleanup"]["recovered_after_ambiguous_create"] = True
+            except Exception as exc:
+                report["cleanup"]["success"] = False
+                report["cleanup"]["error"] = (
+                    f"Could not verify whether the temporary list exists: {exc}"
+                )
+                LOG.exception(
+                    "CLEANUP STATUS UNKNOWN: could not reconcile temporary list %s",
+                    list_name,
+                )
+                exit_code = 1
+
         if list_id:
+            report["list_id"] = str(list_id)
             report["cleanup"]["attempted"] = True
             try:
                 report["cleanup"]["success"] = api.delete_list(list_id)
@@ -279,9 +332,6 @@ def run_probe(args: argparse.Namespace) -> int:
                 report["cleanup"]["error"] = str(exc)
                 LOG.exception("CLEANUP REQUIRED: failed to delete temporary list %s (%s)", list_name, list_id)
                 exit_code = 1
-        else:
-            report["cleanup"]["attempted"] = False
-            report["cleanup"]["success"] = None
         report["finished_at"] = datetime.now(timezone.utc).isoformat()
         try:
             write_report(args.report, report)
