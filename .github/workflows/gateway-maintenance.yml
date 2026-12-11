@@ -13,9 +13,10 @@ on:
       task:
         description: "Choose the routine task to run."
         required: true
-        default: update
+        default: dry_run
         type: choice
         options:
+          - dry_run
           - update
           - audit
           - inventory
@@ -45,7 +46,7 @@ jobs:
   update:
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '0 */3 * * *') ||
-      (github.event_name == 'workflow_dispatch' && inputs.task == 'update')
+      (github.event_name == 'workflow_dispatch' && (inputs.task == 'update' || inputs.task == 'dry_run'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -64,8 +65,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-      - name: Synchronize HaGeZi Pro++ with Gateway
+      - name: Run HaGeZi Pro++ updater
         env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.task == 'dry_run' && 'true' || 'false' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CHECK_VERSIONS: "true"
@@ -77,6 +79,14 @@ jobs:
           MAX_LISTS_WARNING: ${{ vars.MAX_LISTS_WARNING || '270' }}
           MAX_PAGINATION_PAGES: "100"
         run: python -u update_gateway.py
+      - name: Upload dry-run plan
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.task == 'dry_run'
+        uses: actions/upload-artifact@v7
+        with:
+          name: gateway-dry-run-plan-${{ github.run_id }}
+          path: gateway_dry_run_report.json
+          if-no-files-found: warn
+          retention-days: 30
 
   audit:
     if: >-

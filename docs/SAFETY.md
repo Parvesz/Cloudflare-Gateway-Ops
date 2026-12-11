@@ -21,6 +21,14 @@ A matching list name alone is not enough to prove ownership. Lists without a rec
 
 The scheduled `update` task can create, update, or remove entries in the project's managed lists and can update its managed DNS policy. It is the only routine scheduled task that changes production Gateway configuration.
 
+## Dry-run preview
+
+Choose `dry_run` in the manual maintenance workflow to calculate the updater's proposed changes before applying them. It reads the current policies and lists, downloads and validates the upstream source, calculates list patches and capacity needs, and records which empty lists would be removed and how the managed policy would change.
+
+Dry-run mode is enforced inside both the synchronous and asynchronous Cloudflare request wrappers. Every method other than GET, HEAD, and OPTIONS is rejected before the Cloudflare request helper is called. The preview writes only a local JSON report, which GitHub Actions uploads as an artifact. No Cloudflare list or policy is created, edited, or deleted.
+
+The manual workflow defaults to `dry_run`. Review its `gateway-dry-run-plan` artifact before choosing the real `update` task. The preview is a snapshot: Gateway state or the upstream source may change between preview and update.
+
 The weekly audit and inventory tasks are read-only when `probe_count=0`.
 
 ## Active capacity tests
