@@ -77,7 +77,11 @@ def _env_bool(name: str, default: bool) -> bool:
 
 # Configuration
 REQUEST_TIMEOUT = _env_int("REQUEST_TIMEOUT", 30, minimum=1)
-MAX_RETRIES = 3
+MAX_RETRIES = _env_int("MAX_RETRIES", 3, minimum=1)
+WRITE_RATE_LIMIT_RETRIES = _env_int("WRITE_RATE_LIMIT_RETRIES", 6, minimum=1)
+GATEWAY_WRITE_MIN_INTERVAL_SECONDS = _env_float(
+    "GATEWAY_WRITE_MIN_INTERVAL_SECONDS", 1.0, minimum=0
+)
 BACKOFF_FACTOR = 5
 MAX_RETRY_DELAY_SECONDS = _env_int("MAX_RETRY_DELAY_SECONDS", 60, minimum=0)
 CHUNK_SIZE = _env_int("MAX_ENTRIES_PER_GATEWAY_LIST", 1000, minimum=1)
@@ -94,7 +98,7 @@ MAX_DOMAIN_SHRINK_PERCENT = _env_float(
 ALLOW_LARGE_SHRINK = _env_bool("ALLOW_LARGE_SHRINK", False)
 MANAGED_BY = "Cloudflare-Gateway-Ops"
 LEGACY_MANAGED_BY = "Cloudflare-Gateway-Adblock-Updater"
-API_DELAY = 0.5
+API_DELAY = _env_float("API_DELAY_SECONDS", 0.5, minimum=0)
 
 # Async configuration
 MAX_CONCURRENT_REQUESTS = _env_int("MAX_CONCURRENT_REQUESTS", 5, minimum=1)
@@ -543,15 +547,19 @@ async def async_api_request(
 ) -> Dict:
     """Compatibility wrapper around the shared async Cloudflare request helper."""
     assert_write_allowed(method)
+    is_read_only = method.upper() in READ_ONLY_METHODS
     return await shared_async_api_request(
         session,
         method,
         url,
         data,
         timeout=REQUEST_TIMEOUT,
-        retries=MAX_RETRIES,
+        # Cloudflare explicitly rejects HTTP 429 writes, so they are safe to retry.
+        # Transport failures and 5xx writes remain non-retriable in the shared helper.
+        retries=MAX_RETRIES if is_read_only else WRITE_RATE_LIMIT_RETRIES,
         backoff_factor=BACKOFF_FACTOR,
         max_retry_delay=MAX_RETRY_DELAY_SECONDS,
+        write_min_interval=GATEWAY_WRITE_MIN_INTERVAL_SECONDS,
     )
 
 
