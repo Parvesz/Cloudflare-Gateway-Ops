@@ -134,7 +134,7 @@ jobs:
           CHECK_VERSIONS: "true"
           FRESH_START: "false"
           MAX_DOMAIN_SHRINK_PERCENT: "50"
-          # Set only after verifying this account's allowance. Default 0 prevents growth.
+          # Saved per-account ceiling from guided setup; 100 is the first-run safety default.
           MAX_GATEWAY_LISTS: ${{ needs.setup_state.outputs.max_lists }}
           MAX_ENTRIES_PER_GATEWAY_LIST: ${{ needs.setup_state.outputs.max_entries }}
           HAGEZI_FILTER: ${{ needs.setup_state.outputs.hagezi_filter }}
