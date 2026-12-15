@@ -177,8 +177,8 @@ Check that both secret names are spelled exactly as shown above and that they we
 **Cloudflare returns an authentication or permission error.**  
 Make sure the token belongs to the correct account and has the required Zero Trust permissions. Create a replacement token if the old one was exposed.
 
-**The updater stops because of list capacity.**  
-Run the read-only inventory task first. Check the account's actual allowance before changing `MAX_GATEWAY_LISTS`. Do not raise the value just to make a failed run pass.
+**The setup stops because of list capacity.**  
+Open the failed run's capacity report. The setup saves only a capacity confirmed by Cloudflare or a lower bound that was successfully tested. Do not increase `MAX_GATEWAY_LISTS` or `MAX_ENTRIES_PER_GATEWAY_LIST` without verifying the account's actual entitlement.
 
 **The workflow says the source list is too small or has shrunk unexpectedly.**  
 This is a safety check. Check the upstream source and the workflow log before using any override. Do not disable validation simply to force an update.
@@ -203,6 +203,6 @@ For help, open a [GitHub issue](https://github.com/Parvesz/Cloudflare-Gateway-Op
 
 ## Credits and license
 
-The HaGeZi Pro++ blocklist is maintained by [HaGeZi](https://github.com/hagezi/dns-blocklists). This project is an independent tool for synchronizing that source with Cloudflare Gateway.
+The HaGeZi blocklists are maintained by [HaGeZi](https://github.com/hagezi/dns-blocklists). This project is an independent tool for synchronizing that source with Cloudflare Gateway.
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE). Cloudflare and HaGeZi are trademarks or project names belonging to their respective owners; this repository is not an official Cloudflare or HaGeZi project.
