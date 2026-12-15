@@ -2,8 +2,11 @@
 
 [![Tests](https://github.com/Parvesz/Cloudflare-Gateway-Ops/actions/workflows/tests.yml/badge.svg)](https://github.com/Parvesz/Cloudflare-Gateway-Ops/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Use this template](https://img.shields.io/badge/Use%20this%20template-GitHub-2ea44f?logo=github)](https://github.com/Parvesz/Cloudflare-Gateway-Ops/generate)
 
 **One toolkit for maintaining Cloudflare Zero Trust Gateway.**
+
+Create an independent copy in your own GitHub account with **[Use this template](https://github.com/Parvesz/Cloudflare-Gateway-Ops/generate)**. Each installation uses its own GitHub Actions secrets and its own Cloudflare account credentials; this repository does not share or transfer secrets.
 
 Cloudflare Gateway Ops keeps the HaGeZi Pro++ domain blocklist synchronized with your Cloudflare Gateway DNS filtering setup. It also includes policy checks, list inventory, capacity checks, and a carefully scoped cleanup tool.
 
@@ -32,6 +35,15 @@ The automatic updater currently manages **HaGeZi Pro++ only**. It does not autom
 ## Set it up (no coding required)
 
 You only need a GitHub account, a Cloudflare account with Gateway access, and a Cloudflare API token.
+
+### First: create your own repository
+
+1. Click **[Use this template](https://github.com/Parvesz/Cloudflare-Gateway-Ops/generate)**.
+2. Choose your GitHub account as the owner and enter a repository name.
+3. Select **Create repository from template**.
+4. Open the new repository and continue with the setup below. The new repository is independent: it does not receive this project's Cloudflare secrets, variables, or access to the maintainer's Cloudflare account.
+
+If GitHub asks you to enable Actions, enable them before running the workflows.
 
 ### 1. Create a Cloudflare API token
 
@@ -79,6 +91,8 @@ Cloudflare limits can vary by account or plan. Do not copy another person's quot
 
 ### 4. Run the first update
 
+For a repository created from this template, begin with a read-only audit and then a dry run. Do not enable the scheduled updater until you have reviewed the dry-run report and completed the first manual update.
+
 1. Open the repository's **Actions** tab.
 2. If GitHub asks you to enable Actions, choose **I understand my workflows, go ahead and enable them**.
 3. Select **Cloudflare Gateway Maintenance** from the workflow list.
@@ -108,6 +122,14 @@ Do not let both repositories run their scheduled updater at the same time. Both 
 ## Automatic schedule
 
 Times below are shown in UTC and Bangladesh Standard Time (UTC+6).
+
+**Safety for template copies:** the write-capable three-hour updater schedule is disabled in repositories created from this template until you explicitly opt in. First add your secrets, run the read-only audit, inspect a manual `dry_run`, and complete a manual `update`. Only after you have reviewed the result, create this repository variable under **Settings → Secrets and variables → Actions → Variables**:
+
+| Variable | Value | Purpose |
+|---|---|---|
+| `ENABLE_SCHEDULED_UPDATES` | `true` | Enables automatic HaGeZi Pro++ synchronization every three hours. |
+
+If this variable is missing or has any value other than `true`, scheduled synchronization stays off. Manual `dry_run` and `update` runs remain available. The weekly audit and inventory schedule remains read-only.
 
 | Task | Schedule (UTC) | Bangladesh time |
 |---|---|---|
