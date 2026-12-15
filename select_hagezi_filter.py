@@ -62,7 +62,7 @@ def main() -> int:
                     failures.append(
                         f"{name}: source has only {count:,} valid domains; expected at least {minimum:,}."
                     )
-                    break
+                    continue
 
                 required_lists = math.ceil(count / args.max_entries)
                 if required_lists > available_lists:
