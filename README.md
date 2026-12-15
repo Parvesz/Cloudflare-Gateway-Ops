@@ -10,7 +10,7 @@ Create an independent copy in your own GitHub account with **[Use this template]
 
 Cloudflare Gateway Ops keeps the HaGeZi Pro++ domain blocklist synchronized with your Cloudflare Gateway DNS filtering setup. It also includes policy checks, list inventory, capacity checks, and a carefully scoped cleanup tool.
 
-> **You do not need to know Python, install Python, or run commands on your computer.** Set up the repository once and add two Cloudflare details to GitHub. GitHub Actions handles the maintenance; in template-created repositories, scheduled write operations start only after you explicitly enable them.
+> **You do not need to know Python, install Python, or run commands on your computer.** Create your copy, save two Cloudflare details as GitHub Secrets, then use the **Start Cloudflare Protection** button. The guided workflow handles the checks, initial setup, verification, and scheduled maintenance.
 
 ## What it does
 
@@ -97,8 +97,6 @@ Before enabling scheduled runs here:
 
 Do not let both repositories run their scheduled updater at the same time. Both are designed to manage the same Gateway policy and list names.
 
-Do not let both repositories run their scheduled updater at the same time. Both are designed to manage the same Gateway policy and list names.
-
 ## Automatic schedule
 
 Times below are shown in UTC and Bangladesh Standard Time (UTC+6).
@@ -106,6 +104,8 @@ Times below are shown in UTC and Bangladesh Standard Time (UTC+6).
 **For repositories created from this template:** the guided setup workflow enables scheduled maintenance automatically, but only after the initial update and final read-only verification succeed. It saves a small, non-secret setup-status file in the repository so future scheduled runs know setup is complete. Your Cloudflare token and account ID remain in GitHub Secrets and are never written to that file.
 
 The guided setup uses a conservative list ceiling of at least 100 total lists, or your current account list count if that is higher. Cloudflare's actual allowance is account-specific. If the setup reports that the required list count exceeds the ceiling, verify your account's real allowance before creating or changing the optional `MAX_GATEWAY_LISTS` repository variable. Do not guess a higher limit.
+
+The setup marker file is named `.github/gateway-ops-setup.json`. It stores only a completion flag and the selected list ceiling, not your Cloudflare credentials. To pause scheduled automation later, remove that file from the repository; the manual workflows remain available.
 
 | Task | Schedule (UTC) | Bangladesh time |
 |---|---|---|
