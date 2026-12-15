@@ -163,6 +163,7 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Run read-only Gateway audit
         env:
+          HAGEZI_FILTER: ${{ needs.setup_state.outputs.hagezi_filter }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python -u gateway_audit.py
