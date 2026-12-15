@@ -109,7 +109,7 @@ The setup marker file is named `.github/gateway-ops-setup.json`. It stores only 
 
 | Task | Schedule (UTC) | Bangladesh time |
 |---|---|---|
-| HaGeZi Pro++ synchronization | Every 3 hours | 06:00, 09:00, 12:00, 15:00, 18:00, 21:00, 00:00, 03:00 |
+| Selected HaGeZi synchronization | Every 3 hours | 06:00, 09:00, 12:00, 15:00, 18:00, 21:00, 00:00, 03:00 |
 | Read-only audit and inventory | Every Monday at 08:30 | Every Monday at 14:30 |
 
 After each push to the `main` branch, GitHub Actions also runs the read-only audit and list inventory jobs. This validates the repository's Cloudflare secrets and read permissions without running the updater or changing Gateway resources.
