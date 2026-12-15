@@ -100,6 +100,9 @@ MAX_PAGINATION_PAGES = _env_int("MAX_PAGINATION_PAGES", 100, minimum=1)
 Fresh_Start = _env_bool("FRESH_START", False)
 CHECK_VERSIONS = _env_bool("CHECK_VERSIONS", True)
 DRY_RUN = _env_bool("DRY_RUN", False)
+# Used only by the guided one-click setup workflow. Clicking that workflow
+# explicitly authorizes applying the update after its internal dry-run passes.
+AUTO_APPLY_AFTER_DRY_RUN = _env_bool("AUTO_APPLY_AFTER_DRY_RUN", False)
 DRY_RUN_REPORT_PATH = "gateway_dry_run_report.json"
 READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -1206,7 +1209,8 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
             "safety": {
                 "cloudflare_writes_performed": False,
                 "writes_blocked_at_request_layer": True,
-                "manual_review_required_before_running_update": True,
+                "manual_review_required_before_running_update": not AUTO_APPLY_AFTER_DRY_RUN,
+                "automatic_apply_after_preflight": AUTO_APPLY_AFTER_DRY_RUN,
             },
         }
         write_dry_run_report(plan)
