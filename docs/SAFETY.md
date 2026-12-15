@@ -34,11 +34,18 @@ If a policy update fails after list changes, the updater attempts to restore the
 
 The weekly audit and inventory tasks are read-only when `probe_count=0`.
 
-## Active capacity tests
+## Account capacity detection
 
-The optional list-count test temporarily creates empty Gateway lists. The entry-capacity test creates one temporary DOMAIN list and adds synthetic names under the reserved `.invalid` domain. Both are manual operations.
+The first-run **Start Cloudflare Protection** workflow performs two bounded, temporary account-capacity checks before it selects a HaGeZi tier:
 
-Always inspect the generated report and make sure cleanup was confirmed. If cleanup failed, locate the resource by the unique temporary name in the report and remove that specific resource after confirming it is not referenced by a policy.
+- The list-count probe can create up to 101 uniquely named empty Gateway lists. This is enough to confirm the documented 100-list default when Cloudflare rejects the next create request. If all 101 are accepted, the report records only the capacity proven so far; it does not claim that this is the account's maximum.
+- The entry-capacity probe creates one unreferenced temporary DOMAIN list and adds synthetic names under the reserved `.invalid` domain, testing up to 10,000 entries. The probe records an exact maximum only when Cloudflare explicitly rejects the next entry as a capacity limit. Otherwise it records the verified minimum.
+
+Both probes delete only the temporary resources they created and verify cleanup. The setup will not apply the production blocklist or enable scheduled maintenance unless both cleanups are confirmed. The derived values are saved in `.github/gateway-ops-setup.json` only after the managed policy passes its final audit. The file contains no Cloudflare credentials.
+
+Inspect the generated `gateway_quota_report.json` and `gateway_entry_capacity_report.json` artifacts if a probe fails. If cleanup is unverified, locate the resource by the unique temporary name and ID in the report, confirm that it is not referenced by a policy, and remove only that specific temporary resource before retrying.
+
+The optional manual capacity workflows remain available for later investigation. They also create temporary resources and require cleanup verification.
 
 ## Before using cleanup
 
