@@ -32,78 +32,57 @@ The filtering happens in **your Cloudflare Zero Trust Gateway account**. This re
 
 The automatic updater currently manages **HaGeZi Pro++ only**. It does not automatically merge unrelated blocklists or manage policies and lists that you created yourself.
 
-## Set it up (no coding required)
+## Set it up — four simple steps
 
-You only need a GitHub account, a Cloudflare account with Gateway access, and a Cloudflare API token.
+You do not need to install Python, use a terminal, or understand the individual maintenance tasks. You need a GitHub account, a Cloudflare account with Gateway access, and a Cloudflare API token.
 
-### First: create your own repository
+### Step 1 — Create your own copy
 
-1. Click **[Use this template](https://github.com/Parvesz/Cloudflare-Gateway-Ops/generate)**.
-2. Choose your GitHub account as the owner and enter a repository name.
+[![Use this template](https://img.shields.io/badge/1_Create_your_copy-Use_this_template-2ea44f?logo=github)](https://github.com/Parvesz/Cloudflare-Gateway-Ops/generate)
+
+1. Open **Use this template**.
+2. Choose your GitHub account and a repository name.
 3. Select **Create repository from template**.
-4. Open the new repository and continue with the setup below. The new repository is independent: it does not receive this project's Cloudflare secrets, variables, or access to the maintainer's Cloudflare account.
+4. Open your new repository.
 
-If GitHub asks you to enable Actions, enable them before running the workflows.
+Your copy is separate from this project. It does not receive the maintainer's Cloudflare credentials or secrets.
 
-### 1. Create a Cloudflare API token
+### Step 2 — Create a Cloudflare access token
 
 1. Open the [Cloudflare API Tokens page](https://dash.cloudflare.com/profile/api-tokens).
-2. Choose **Create Token**, then create a custom token.
-3. Give it access only to the Cloudflare account you want this project to manage.
-4. Grant the minimum account-level Zero Trust permissions needed by the tasks you plan to use:
-   - **Zero Trust Read** — required for audits and inventory.
-   - **Zero Trust Write** — required for synchronization, temporary capacity tests, and cleanup.
+2. Select **Create Token**, then create a custom token.
+3. Give it access to the Cloudflare account you want this project to manage.
+4. Grant the account-level **Zero Trust Read** and **Zero Trust Write** permissions.
 5. Create the token and copy it. Cloudflare normally shows the token only once.
 
-Do not use your Global API Key. Do not share the token or paste it into a file in this repository.
+Do not use your Global API Key. Never put the token in a README, source file, screenshot, or issue.
 
-### 2. Add the two GitHub secrets
+### Step 3 — Add your two Cloudflare details to GitHub
 
-1. Open this repository on GitHub.
-2. Select **Settings → Secrets and variables → Actions**.
-3. Open the **Secrets** tab and select **New repository secret**.
-4. Add these secrets one at a time:
+In your new repository, open **Settings → Secrets and variables → Actions → Secrets**, then add these two secrets:
 
-| Secret name | Value |
+| Secret name | What to paste |
 |---|---|
-| `CLOUDFLARE_API_TOKEN` | The API token you just created |
-| `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account ID for the account you want to manage |
+| `CLOUDFLARE_API_TOKEN` | The Cloudflare API token from Step 2 |
+| `CLOUDFLARE_ACCOUNT_ID` | The account ID shown on your Cloudflare dashboard's Overview page |
 
-You can find your account ID in the Cloudflare dashboard on your account's Overview page. Copy the ID for the correct account.
+Save both secrets. You do not need to create any other setting for normal first-time setup.
 
-**Keep both values in GitHub Secrets.** Never add them to the README, source files, screenshots, or issue reports.
+### Step 4 — Start protection with one click
 
-### 3. Set your list-growth limit
+[![Start Cloudflare Protection](https://img.shields.io/badge/4_Start_protection-Run_setup-1f6feb?logo=githubactions&logoColor=white)](./actions/workflows/start-protection.yml)
 
-The updater uses a cautious default: it will not assume that every Cloudflare account has the same custom-list allowance.
+1. Open the **Actions** tab in your new repository.
+2. Select **Start Cloudflare Protection**.
+3. Click **Run workflow**. You do not need to select any technical options.
 
-1. Stay in **Settings → Secrets and variables → Actions**.
-2. Open the **Variables** tab and select **New repository variable**.
-3. Add:
-   - Name: `MAX_GATEWAY_LISTS`
-   - Value: the maximum number of Gateway lists you have verified your account can safely support.
+**That one run does the setup for you.** It checks your credentials and current Gateway list usage, builds a safety-checked preview, applies the HaGeZi Pro++ lists and managed DNS policy, verifies the result, and enables scheduled maintenance after successful verification.
 
-Use the read-only inventory first to understand your current usage. Only set a higher ceiling after you have confirmed your account's allowance. A value of `0` keeps the safe default: the updater will not plan list growth beyond the current number of lists.
+> **Important:** clicking **Run workflow** authorizes this project to create or update only its managed HaGeZi Pro++ Gateway lists and DNS policy. It does not run the cleanup/uninstall tool or manage your other policies and lists. If a safety check fails, the workflow stops and does not enable the schedule.
 
-Cloudflare limits can vary by account or plan. Do not copy another person's quota value without testing your own account.
+When the workflow finishes successfully, setup is complete. You do not need to keep your computer on. Future updates run automatically.
 
-**Important:** leaving this value at `0` prevents the updater from creating additional lists. That is the safest default, but a fresh installation or a source that needs more chunks may not complete its first synchronization until you set a verified account-specific ceiling.
-
-### 4. Run the first update
-
-For a repository created from this template, start with read-only checks. Do not enable the scheduled updater until you have reviewed the dry-run report and completed the first manual update.
-
-1. Open the repository's **Actions** tab.
-2. If GitHub asks you to enable Actions, choose **I understand my workflows, go ahead and enable them**.
-3. Select **Cloudflare Gateway Maintenance** from the workflow list.
-4. Select **Run workflow**, choose `audit`, and run it. This checks the managed policy without changing Gateway.
-5. Run the workflow again with `dry_run`.
-6. Open that run and download the `gateway-dry-run-plan` artifact. Review the proposed changes and capacity report.
-7. Only after reviewing the plan, run the workflow again with the `update` task to apply changes.
-
-The dry run reads your current Gateway configuration and the upstream blocklist, but it blocks all Cloudflare write requests. It does not create, edit, or delete lists or policies. The real `update` task can make those changes.
-
-After the manual update succeeds, enable automatic synchronization by adding the `ENABLE_SCHEDULED_UPDATES=true` repository variable as described in [Automatic schedule](#automatic-schedule). You do not need to keep your computer on; GitHub Actions runs enabled scheduled tasks for you.
+If GitHub asks you to enable Actions after creating your copy, enable Actions before Step 4.
 
 ## Moving from the previous repository
 
@@ -113,9 +92,10 @@ Before enabling scheduled runs here:
 
 1. Open the old repository: [Cloudflare-Gateway-Adblock-Updater](https://github.com/Parvesz/Cloudflare-Gateway-Adblock-Updater).
 2. Disable its scheduled `Cloudflare Gateway Maintenance` workflow, or disable Actions for that old repository.
-3. Add the Cloudflare secrets to this repository and configure its list-growth ceiling.
-4. Run the new repository's manual `audit` task first, then run `update` after checking the audit output.
-5. Confirm that the new workflow succeeds before relying on its schedule.
+3. Add the Cloudflare secrets to this repository.
+4. Run **Start Cloudflare Protection** once and wait for its verification to succeed.
+
+Do not let both repositories run their scheduled updater at the same time. Both are designed to manage the same Gateway policy and list names.
 
 Do not let both repositories run their scheduled updater at the same time. Both are designed to manage the same Gateway policy and list names.
 
@@ -123,13 +103,9 @@ Do not let both repositories run their scheduled updater at the same time. Both 
 
 Times below are shown in UTC and Bangladesh Standard Time (UTC+6).
 
-**Safety for template copies:** the write-capable three-hour updater schedule is disabled in repositories created from this template until you explicitly opt in. First add your secrets, run the read-only audit, inspect a manual `dry_run`, and complete a manual `update`. Only after you have reviewed the result, create this repository variable under **Settings → Secrets and variables → Actions → Variables**:
+**For repositories created from this template:** the guided setup workflow enables scheduled maintenance automatically, but only after the initial update and final read-only verification succeed. It saves a small, non-secret setup-status file in the repository so future scheduled runs know setup is complete. Your Cloudflare token and account ID remain in GitHub Secrets and are never written to that file.
 
-| Variable | Value | Purpose |
-|---|---|---|
-| `ENABLE_SCHEDULED_UPDATES` | `true` | Enables automatic HaGeZi Pro++ synchronization every three hours. |
-
-If this variable is missing or has any value other than `true`, scheduled synchronization stays off. Manual `dry_run` and `update` runs remain available. The weekly audit and inventory schedule remains read-only.
+The guided setup uses a conservative list ceiling of at least 100 total lists, or your current account list count if that is higher. Cloudflare's actual allowance is account-specific. If the setup reports that the required list count exceeds the ceiling, verify your account's real allowance before creating or changing the optional `MAX_GATEWAY_LISTS` repository variable. Do not guess a higher limit.
 
 | Task | Schedule (UTC) | Bangladesh time |
 |---|---|---|
@@ -140,7 +116,7 @@ After each push to the `main` branch, GitHub Actions also runs the read-only aud
 
 The schedules are managed by GitHub Actions. Scheduled runs can be delayed during busy periods by GitHub.
 
-## Run a task manually
+## Advanced: run an individual task manually
 
 Open **Actions** and select the workflow you need.
 
