@@ -43,10 +43,59 @@ permissions:
   contents: read
 
 jobs:
+  setup_state:
+    name: Check whether guided setup is complete
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.state.outputs.enabled }}
+      max_lists: ${{ steps.state.outputs.max_lists }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the setup marker
+        id: state
+        shell: bash
+        env:
+          REPOSITORY: ${{ github.repository }}
+          MAX_GATEWAY_LISTS_OVERRIDE: ${{ vars.MAX_GATEWAY_LISTS }}
+        run: |
+          set -euo pipefail
+          if [[ "$REPOSITORY" == "Parvesz/Cloudflare-Gateway-Ops" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "max_lists=${MAX_GATEWAY_LISTS_OVERRIDE:-0}" >> "$GITHUB_OUTPUT"
+          elif [[ -f ".github/gateway-ops-setup.json" ]]; then
+            python - <<'PY' >> "$GITHUB_OUTPUT"
+            import json
+            import os
+
+            with open(".github/gateway-ops-setup.json", encoding="utf-8") as source:
+                state = json.load(source)
+
+            if state.get("setup_complete") is not True:
+                print("enabled=false")
+                print("max_lists=0")
+            else:
+                value = os.environ.get("MAX_GATEWAY_LISTS_OVERRIDE", "").strip()
+                if not value:
+                    value = str(state.get("max_gateway_lists", 0))
+                try:
+                    number = int(value)
+                except ValueError as exc:
+                    raise SystemExit("MAX_GATEWAY_LISTS must be a whole number.") from exc
+                if number < 0:
+                    raise SystemExit("MAX_GATEWAY_LISTS cannot be negative.")
+                print("enabled=true")
+                print(f"max_lists={number}")
+            PY
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "max_lists=0" >> "$GITHUB_OUTPUT"
+          fi
+
   update:
+    needs: setup_state
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '0 */3 * * *' &&
-       (github.repository == 'Parvesz/Cloudflare-Gateway-Ops' || vars.ENABLE_SCHEDULED_UPDATES == 'true')) ||
+       needs.setup_state.outputs.enabled == 'true') ||
       (github.event_name == 'workflow_dispatch' && (inputs.task == 'update' || inputs.task == 'dry_run'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -76,7 +125,7 @@ jobs:
           MIN_DOMAIN_COUNT: "100000"
           MAX_DOMAIN_SHRINK_PERCENT: "50"
           # Set only after verifying this account's allowance. Default 0 prevents growth.
-          MAX_GATEWAY_LISTS: ${{ vars.MAX_GATEWAY_LISTS || '0' }}
+          MAX_GATEWAY_LISTS: ${{ needs.setup_state.outputs.max_lists }}
           MAX_LISTS_WARNING: ${{ vars.MAX_LISTS_WARNING || '270' }}
           MAX_PAGINATION_PAGES: "100"
         run: python -u update_gateway.py
@@ -90,13 +139,14 @@ jobs:
           retention-days: 30
 
   audit:
+    needs: setup_state
     if: >-
-      (github.repository == 'Parvesz/Cloudflare-Gateway-Ops' || vars.ENABLE_SCHEDULED_UPDATES == 'true') &&
-      (
+      (github.event_name == 'workflow_dispatch' && inputs.task == 'audit') ||
+      (needs.setup_state.outputs.enabled == 'true' &&
+       (
         (github.event_name == 'schedule' && github.event.schedule == '30 8 * * 1') ||
-        (github.event_name == 'workflow_dispatch' && inputs.task == 'audit') ||
         (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      )
+       ))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -113,13 +163,14 @@ jobs:
         run: python -u gateway_audit.py
 
   inventory:
+    needs: setup_state
     if: >-
-      (github.repository == 'Parvesz/Cloudflare-Gateway-Ops' || vars.ENABLE_SCHEDULED_UPDATES == 'true') &&
-      (
+      (github.event_name == 'workflow_dispatch' && inputs.task == 'inventory') ||
+      (needs.setup_state.outputs.enabled == 'true' &&
+       (
         (github.event_name == 'schedule' && github.event.schedule == '30 8 * * 1') ||
-        (github.event_name == 'workflow_dispatch' && inputs.task == 'inventory') ||
         (github.event_name == 'push' && github.ref == 'refs/heads/main')
-      )
+       ))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
