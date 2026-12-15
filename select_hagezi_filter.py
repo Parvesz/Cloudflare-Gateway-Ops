@@ -53,7 +53,6 @@ def main() -> int:
                     print(f"selected_domain_count={count}")
                     print(f"selected_source={url}")
                     print(f"selection_reason=first_available_valid_tier")
-                    print(f"::notice title=HaGeZi filter selected::{name} selected with {count:,} valid domains.")
                     return 0
                 failures.append(f"{name} at {url}: only {count:,} valid domains (minimum {minimum:,})")
             except requests.RequestException as exc:
