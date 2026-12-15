@@ -68,18 +68,22 @@ jobs:
           repository = os.environ["REPOSITORY"]
           override = os.environ.get("MAX_GATEWAY_LISTS_OVERRIDE", "").strip()
           setup_path = Path(".github/gateway-ops-setup.json")
+          maintainer_repository = repository == "Parvesz/Cloudflare-Gateway-Ops"
 
-          enabled = repository == "Parvesz/Cloudflare-Gateway-Ops"
-          configured_limit = override or "100"
-          max_entries = 1000
           state = {}
-
-          if not enabled and setup_path.is_file():
+          if setup_path.is_file():
               with setup_path.open(encoding="utf-8") as source:
                   state = json.load(source)
-              enabled = state.get("setup_complete") is True
-              configured_limit = override or str(state.get("max_gateway_lists", 100))
-              max_entries = int(state.get("max_entries_per_gateway_list", 1000))
+
+          # The source repository remains active for its maintainer. Template
+          # copies remain paused until their one-click setup marker is complete.
+          enabled = maintainer_repository or state.get("setup_complete") is True
+
+          # An explicit repository variable is a manual override. Otherwise,
+          # prefer the account-specific values recorded by the successful setup.
+          configured_limit = override or str(state.get("max_gateway_lists", 100))
+          max_entries = int(state.get("max_entries_per_gateway_list", 1000))
+          selected = state.get("hagezi_filter", "Pro++")
 
           if enabled:
               try:
@@ -89,14 +93,16 @@ jobs:
               if max_lists < 0:
                   raise SystemExit("MAX_GATEWAY_LISTS cannot be negative.")
           else:
-              max_lists = 0
+              max_lists = 100
+              max_entries = 1000
+              selected = "Pro++"
 
-          print(f"enabled={str(enabled).lower()}")
-          selected = state.get("hagezi_filter", "Pro++") if enabled and setup_path.is_file() else "Pro++"
           if selected not in {"Pro++", "Pro", "Normal", "Light"}:
               raise SystemExit("Saved HaGeZi filter is not supported.")
           if max_entries < 1:
               raise SystemExit("Saved MAX_ENTRIES_PER_GATEWAY_LIST must be positive.")
+
+          print(f"enabled={str(enabled).lower()}")
           print(f"max_lists={max_lists}")
           print(f"max_entries={max_entries}")
           print(f"hagezi_filter={selected}")
