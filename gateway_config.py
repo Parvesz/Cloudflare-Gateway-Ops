@@ -19,6 +19,10 @@ _FILTERS = {
         "backup_url2": "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/pro.plus-onlydomains.txt",
         "backup_url3": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro.plus-onlydomains.txt",
         "minimum_domains": 200000,
+        "minimum_domains": 200000,
+        "minimum_domains": 170000,
+        "minimum_domains": 130000,
+        "minimum_domains": 50000,
         "priority": 10000,
     },
     "Pro": {
