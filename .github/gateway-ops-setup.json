@@ -1,0 +1,6 @@
+{
+  "setup_complete": true,
+  "max_gateway_lists": 300,
+  "max_entries_per_gateway_list": 1000,
+  "hagezi_filter": "Pro++"
+}
