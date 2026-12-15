@@ -103,9 +103,9 @@ Times below are shown in UTC and Bangladesh Standard Time (UTC+6).
 
 **For repositories created from this template:** the guided setup workflow enables scheduled maintenance automatically, but only after the initial update and final read-only verification succeed. It saves a small, non-secret setup-status file in the repository so future scheduled runs know setup is complete. Your Cloudflare token and account ID remain in GitHub Secrets and are never written to that file.
 
-The guided setup uses a conservative list ceiling of at least 100 total lists, or your current account list count if that is higher. Cloudflare's actual allowance is account-specific. If the setup reports that the required list count exceeds the ceiling, verify your account's real allowance before creating or changing the optional `MAX_GATEWAY_LISTS` repository variable. Do not guess a higher limit.
+The initial safety default is **100 total Gateway lists** and **1,000 entries per list**. During first-time setup, the workflow creates temporary, uniquely named resources to test the account's actual limits and deletes them afterward. It saves the resulting `MAX_GATEWAY_LISTS` and `MAX_ENTRIES_PER_GATEWAY_LIST` values in `.github/gateway-ops-setup.json`. The list API does not expose an account's entitlement: when the probe reaches an explicit quota rejection, the maximum is confirmed; when it reaches its bounded test size without a rejection, the value is only a verified minimum, not a claimed maximum. The entry probe tests up to 10,000 entries and similarly distinguishes an exact rejection boundary from a proven minimum. If either cleanup cannot be verified, setup stops and does not enable scheduled maintenance.
 
-The setup marker file is named `.github/gateway-ops-setup.json`. It stores only a completion flag and the selected list ceiling, not your Cloudflare credentials. To pause scheduled automation later, remove that file from the repository; the manual workflows remain available.
+The setup marker file is named `.github/gateway-ops-setup.json`. It stores only a completion flag, selected HaGeZi tier, and the detected list/entry ceilings, not your Cloudflare credentials. To pause scheduled automation later, remove that file from the repository; the manual workflows remain available.
 
 | Task | Schedule (UTC) | Bangladesh time |
 |---|---|---|
