@@ -18,6 +18,7 @@ Cloudflare Gateway Ops keeps a selected HaGeZi domain blocklist synchronized wit
 - **Managed DNS policy** — maintains the selected HaGeZi DNS policy and the lists it owns.
 - **Dry-run preview** — calculates the proposed list, entry, quota, and policy changes without sending any Cloudflare write requests; saves a JSON report as a GitHub Actions artifact.
 - **Safe updates** — checks source size, guards against unexpectedly large list reductions, checks projected list usage, verifies policy references, and applies changes only when needed.
+- **Rate-aware writes** — serializes asynchronous Gateway mutations, spaces write requests, and retries explicit HTTP 429 rate-limit rejections without blindly retrying ambiguous timeouts or server errors.
 - **Gateway audit** — checks the managed policy, its list references, and selected logging/privacy settings without changing them.
 - **List inventory and quota check** — reports how many Gateway lists exist. Read-only mode is the default; a temporary list-count test is an optional manual action.
 - **Entry-capacity test** — checks how many entries a temporary, unreferenced DOMAIN list can hold. It uses synthetic `.invalid` names and attempts to remove the temporary list afterward.
