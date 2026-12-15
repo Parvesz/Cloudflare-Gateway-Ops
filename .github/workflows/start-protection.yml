@@ -9,8 +9,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  actions: write
-  contents: read
+  contents: write
 
 jobs:
   setup:
@@ -32,6 +31,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      - name: Make sure this run uses the main branch
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error title=Choose the main branch::Open Run workflow and choose the main branch before starting setup."
+            exit 1
+          fi
+
       - name: Check that your Cloudflare details are saved
         shell: bash
         env:
@@ -39,11 +46,11 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          if [[ -z "${CLOUDFLARE_API_TOKEN}" ]]; then
+          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
             echo "::error title=Cloudflare token missing::Open Settings → Secrets and variables → Actions → Secrets and add CLOUDFLARE_API_TOKEN."
             exit 1
           fi
-          if [[ -z "${CLOUDFLARE_ACCOUNT_ID}" ]]; then
+          if [[ -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
             echo "::error title=Cloudflare account ID missing::Open Settings → Secrets and variables → Actions → Secrets and add CLOUDFLARE_ACCOUNT_ID."
             exit 1
           fi
@@ -86,13 +93,9 @@ jobs:
 
           print(f"value={value}")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write("## Gateway list capacity
-
-")
-              summary.write(f"- Current lists in your account: **{current_count}**
-")
-              summary.write(f"- Safety ceiling for this run: **{value}** ({origin})
-")
+              summary.write("## Gateway list capacity\n\n")
+              summary.write(f"- Current lists in your account: **{current_count}**\n")
+              summary.write(f"- Safety ceiling for this run: **{value}** ({origin})\n")
           PY
 
       - name: Preview the update and run safety checks
@@ -116,42 +119,33 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           import json
+          import os
 
           with open("gateway_dry_run_report.json", encoding="utf-8") as source:
               report = json.load(source)
 
           if report.get("mode") != "dry_run":
               raise SystemExit("Setup stopped: the safety preview did not produce a valid dry-run report.")
-
           if report.get("status") not in {"plan_ready", "no_changes"}:
               raise SystemExit(f"Setup stopped: unexpected preview status: {report.get('status')!r}")
 
           safety = report.get("safety") or {}
           if safety.get("cloudflare_writes_performed") is not False:
               raise SystemExit("Setup stopped: the preview did not confirm that Cloudflare remained unchanged.")
-
           if safety.get("writes_blocked_at_request_layer") is not True:
               raise SystemExit("Setup stopped: the preview did not confirm that write requests were blocked.")
-
           if report.get("status") == "plan_ready" and safety.get("manual_review_required_before_running_update") is not False:
               raise SystemExit("Setup stopped: automatic application was not authorized by this setup workflow.")
 
           changes = report.get("changes") or {}
           capacity = report.get("capacity") or {}
-          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write("## Safety preview passed
-
-")
-              summary.write(f"- Preview status: **{report['status']}**
-")
-              summary.write(f"- Domains in the source: **{(report.get('source') or {}).get('target_domain_count', 0):,}**
-")
-              summary.write(f"- New lists planned: **{len(changes.get('new_lists') or [])}**
-")
-              summary.write(f"- Projected peak account lists: **{capacity.get('projected_peak_account_lists', capacity.get('account_list_count', 'not applicable'))}**
-")
-              summary.write("- No Cloudflare writes occurred during the preview.
-")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Safety preview passed\n\n")
+              summary.write(f"- Preview status: **{report['status']}**\n")
+              summary.write(f"- Domains in the source: **{(report.get('source') or {}).get('target_domain_count', 0):,}**\n")
+              summary.write(f"- New lists planned: **{len(changes.get('new_lists') or [])}**\n")
+              summary.write(f"- Projected peak account lists: **{capacity.get('projected_peak_account_lists', capacity.get('account_list_count', 'not applicable'))}**\n")
+              summary.write("- No Cloudflare writes occurred during the preview.\n")
           PY
 
       - name: Save the setup preview and inventory
@@ -191,14 +185,46 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python -u check_gateway_quota.py --probe-count 0
 
-      - name: Turn on automatic maintenance
+      - name: Save the completed setup state for scheduled maintenance
         env:
           GH_TOKEN: ${{ github.token }}
           MAX_GATEWAY_LISTS_VALUE: ${{ steps.list_limit.outputs.value }}
         run: |
           set -euo pipefail
-          gh variable set MAX_GATEWAY_LISTS --body "$MAX_GATEWAY_LISTS_VALUE" --repo "$GITHUB_REPOSITORY"
-          gh variable set ENABLE_SCHEDULED_UPDATES --body "true" --repo "$GITHUB_REPOSITORY"
+          python - <<'PY'
+          import base64
+          import json
+          import os
+          import subprocess
+
+          repository = os.environ["GITHUB_REPOSITORY"]
+          branch = os.environ["GITHUB_REF_NAME"]
+          max_lists = int(os.environ["MAX_GATEWAY_LISTS_VALUE"])
+          path = f"repos/{repository}/contents/.github/gateway-ops-setup.json"
+          payload = json.dumps(
+              {"setup_complete": True, "max_gateway_lists": max_lists},
+              indent=2,
+          ) + "\n"
+          encoded = base64.b64encode(payload.encode("utf-8")).decode("ascii")
+
+          current = subprocess.run(
+              ["gh", "api", path], capture_output=True, text=True, check=False
+          )
+          sha = None
+          if current.returncode == 0:
+              sha = json.loads(current.stdout).get("sha")
+
+          command = [
+              "gh", "api", "--method", "PUT", path,
+              "--field", "message=Record successful Gateway setup",
+              "--field", f"content={encoded}",
+              "--field", f"branch={branch}",
+          ]
+          if sha:
+              command.extend(["--field", f"sha={sha}"])
+          subprocess.run(command, check=True)
+          print("Saved the non-secret setup status and list ceiling.")
+          PY
 
       - name: Show completion instructions
         if: success()
@@ -208,11 +234,11 @@ jobs:
             echo "## Cloudflare Gateway protection is ready"
             echo
             echo "Your HaGeZi Pro++ managed lists and DNS policy were updated and verified."
-            echo "Automatic maintenance is enabled for this repository."
+            echo "Scheduled maintenance is now enabled for this repository."
             echo
             echo "- Synchronization: every three hours."
             echo "- Read-only audit and inventory: every Monday."
-            echo "- You can view future runs in the **Actions** tab."
+            echo "- View future runs in the **Actions** tab."
             echo
             echo "This workflow did not run the cleanup/uninstall operation."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -224,9 +250,9 @@ jobs:
           {
             echo "## Setup needs attention"
             echo
-            echo "The setup did not reach its final verification step, so automatic scheduled maintenance was not enabled."
+            echo "The setup did not reach its final verification step, so scheduled maintenance was not enabled."
             echo "Open the failed step above and read its error message."
             echo
-            echo "If the error says the list ceiling is too low, verify your Cloudflare account's actual Gateway list allowance before setting the `MAX_GATEWAY_LISTS` repository variable."
+            echo "If the error says the list ceiling is too low, verify your Cloudflare account allowance before setting the MAX_GATEWAY_LISTS repository variable."
             echo "Do not guess a higher limit. After correcting the stated issue, run **Start Cloudflare Protection** again."
           } >> "$GITHUB_STEP_SUMMARY"
