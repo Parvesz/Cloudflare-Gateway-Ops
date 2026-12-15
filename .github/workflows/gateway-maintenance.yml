@@ -49,6 +49,7 @@ jobs:
     outputs:
       enabled: ${{ steps.state.outputs.enabled }}
       max_lists: ${{ steps.state.outputs.max_lists }}
+      max_entries: ${{ steps.state.outputs.max_entries }}
       hagezi_filter: ${{ steps.state.outputs.hagezi_filter }}
     steps:
       - uses: actions/checkout@v7
@@ -69,14 +70,16 @@ jobs:
           setup_path = Path(".github/gateway-ops-setup.json")
 
           enabled = repository == "Parvesz/Cloudflare-Gateway-Ops"
-          configured_limit = override or "0"
+          configured_limit = override or "100"
+          max_entries = 1000
           state = {}
 
           if not enabled and setup_path.is_file():
               with setup_path.open(encoding="utf-8") as source:
                   state = json.load(source)
               enabled = state.get("setup_complete") is True
-              configured_limit = override or str(state.get("max_gateway_lists", 0))
+              configured_limit = override or str(state.get("max_gateway_lists", 100))
+              max_entries = int(state.get("max_entries_per_gateway_list", 1000))
 
           if enabled:
               try:
@@ -92,7 +95,10 @@ jobs:
           selected = state.get("hagezi_filter", "Pro++") if enabled and setup_path.is_file() else "Pro++"
           if selected not in {"Pro++", "Pro", "Normal", "Light"}:
               raise SystemExit("Saved HaGeZi filter is not supported.")
+          if max_entries < 1:
+              raise SystemExit("Saved MAX_ENTRIES_PER_GATEWAY_LIST must be positive.")
           print(f"max_lists={max_lists}")
+          print(f"max_entries={max_entries}")
           print(f"hagezi_filter={selected}")
           PY
 
@@ -127,10 +133,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CHECK_VERSIONS: "true"
           FRESH_START: "false"
-          MIN_DOMAIN_COUNT: "100000"
           MAX_DOMAIN_SHRINK_PERCENT: "50"
           # Set only after verifying this account's allowance. Default 0 prevents growth.
           MAX_GATEWAY_LISTS: ${{ needs.setup_state.outputs.max_lists }}
+          MAX_ENTRIES_PER_GATEWAY_LIST: ${{ needs.setup_state.outputs.max_entries }}
           HAGEZI_FILTER: ${{ needs.setup_state.outputs.hagezi_filter }}
           MAX_LISTS_WARNING: ${{ vars.MAX_LISTS_WARNING || '270' }}
           MAX_PAGINATION_PAGES: "100"
