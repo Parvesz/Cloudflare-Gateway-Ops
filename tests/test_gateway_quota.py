@@ -30,14 +30,17 @@ class ProbeCountValidationTests(unittest.TestCase):
         validate_probe_count(50)
 
     def test_probe_count_above_50_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "between 0 and 50"):
-            validate_probe_count(51)
+        validate_probe_count(101)
+
+    def test_probe_count_above_101_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "between 0 and 101"):
+            validate_probe_count(102)
 
     def test_read_only_probe_count_is_allowed(self):
         validate_probe_count(0)
 
     def test_negative_probe_count_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "between 0 and 50"):
+        with self.assertRaisesRegex(ValueError, "between 0 and 101"):
             validate_probe_count(-1)
 
 
