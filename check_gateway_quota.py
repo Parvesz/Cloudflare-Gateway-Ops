@@ -46,6 +46,26 @@ def is_quota_rejection(errors: list[dict[str, Any]]) -> bool:
     return False
 
 
+def managed_list_counts(inventory: list[dict[str, Any]]) -> dict[str, int]:
+    """Count existing updater-owned lists that can be reused by each HaGeZi tier."""
+    counts: dict[str, int] = {}
+    for filter_name in ("Hagezi Pro++", "Hagezi Pro", "Hagezi Normal", "Hagezi Light"):
+        prefix = f"{filter_name.replace(' ', '_')}_List_"
+        count = 0
+        for item in inventory:
+            name = str(item.get("name", ""))
+            description = str(item.get("description", "")).lower()
+            owned = (
+                "cloudflare-gateway-ops" in description
+                or "cloudflare-gateway-adblock-updater" in description
+                or f"{filter_name} chunk".lower() in description
+            )
+            if name.startswith(prefix) and owned:
+                count += 1
+        counts[filter_name.removeprefix("Hagezi ")] = count
+    return counts
+
+
 def validate_probe_count(probe_count: int) -> None:
     """Reject probe sizes outside the explicit safety bound."""
     if not 0 <= probe_count <= MAX_PROBE_LISTS:
@@ -268,6 +288,7 @@ def main() -> int:
     report: dict[str, Any] = {
         "read_only": args.probe_count == 0,
         "gateway_lists_in_use": len(inventory),
+        "managed_lists_by_filter": managed_list_counts(inventory),
         "published_default_limit": PUBLISHED_GATEWAY_LIST_DEFAULT,
         "published_default_is_account_specific": False,
         "probe_requested": args.probe_count,
