@@ -80,10 +80,14 @@ REQUEST_TIMEOUT = _env_int("REQUEST_TIMEOUT", 30, minimum=1)
 MAX_RETRIES = 3
 BACKOFF_FACTOR = 5
 MAX_RETRY_DELAY_SECONDS = _env_int("MAX_RETRY_DELAY_SECONDS", 60, minimum=0)
-CHUNK_SIZE = 1000
+CHUNK_SIZE = _env_int("MAX_ENTRIES_PER_GATEWAY_LIST", 1000, minimum=1)
 MAX_GATEWAY_LISTS = _env_int("MAX_GATEWAY_LISTS", 0, minimum=0)  # 0 = fail-closed at current account usage
 MAX_LISTS_WARNING = _env_int("MAX_LISTS_WARNING", 270, minimum=0)
-MIN_DOMAIN_COUNT = _env_int("MIN_DOMAIN_COUNT", 100000, minimum=0)
+MIN_DOMAIN_COUNT = _env_int(
+    "MIN_DOMAIN_COUNT",
+    BLOCKLISTS[0].get("minimum_domains", 100000),
+    minimum=0,
+)
 MAX_DOMAIN_SHRINK_PERCENT = _env_float(
     "MAX_DOMAIN_SHRINK_PERCENT", 50, minimum=0, maximum=100
 )
