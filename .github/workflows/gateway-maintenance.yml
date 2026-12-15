@@ -58,38 +58,37 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           MAX_GATEWAY_LISTS_OVERRIDE: ${{ vars.MAX_GATEWAY_LISTS }}
         run: |
-          set -euo pipefail
-          if [[ "$REPOSITORY" == "Parvesz/Cloudflare-Gateway-Ops" ]]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "max_lists=${MAX_GATEWAY_LISTS_OVERRIDE:-0}" >> "$GITHUB_OUTPUT"
-          elif [[ -f ".github/gateway-ops-setup.json" ]]; then
-            python - <<'PY' >> "$GITHUB_OUTPUT"
-            import json
-            import os
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          from pathlib import Path
 
-            with open(".github/gateway-ops-setup.json", encoding="utf-8") as source:
-                state = json.load(source)
+          repository = os.environ["REPOSITORY"]
+          override = os.environ.get("MAX_GATEWAY_LISTS_OVERRIDE", "").strip()
+          setup_path = Path(".github/gateway-ops-setup.json")
 
-            if state.get("setup_complete") is not True:
-                print("enabled=false")
-                print("max_lists=0")
-            else:
-                value = os.environ.get("MAX_GATEWAY_LISTS_OVERRIDE", "").strip()
-                if not value:
-                    value = str(state.get("max_gateway_lists", 0))
-                try:
-                    number = int(value)
-                except ValueError as exc:
-                    raise SystemExit("MAX_GATEWAY_LISTS must be a whole number.") from exc
-                if number < 0:
-                    raise SystemExit("MAX_GATEWAY_LISTS cannot be negative.")
-                print("enabled=true")
-                print(f"max_lists={number}")
-            PY
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "max_lists=0" >> "$GITHUB_OUTPUT"
-          fi
+          enabled = repository == "Parvesz/Cloudflare-Gateway-Ops"
+          configured_limit = override or "0"
+
+          if not enabled and setup_path.is_file():
+              with setup_path.open(encoding="utf-8") as source:
+                  state = json.load(source)
+              enabled = state.get("setup_complete") is True
+              configured_limit = override or str(state.get("max_gateway_lists", 0))
+
+          if enabled:
+              try:
+                  max_lists = int(configured_limit)
+              except ValueError as exc:
+                  raise SystemExit("MAX_GATEWAY_LISTS must be a whole number.") from exc
+              if max_lists < 0:
+                  raise SystemExit("MAX_GATEWAY_LISTS cannot be negative.")
+          else:
+              max_lists = 0
+
+          print(f"enabled={str(enabled).lower()}")
+          print(f"max_lists={max_lists}")
+          PY
 
   update:
     needs: setup_state
