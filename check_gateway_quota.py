@@ -22,7 +22,7 @@ from cloudflare_api import CloudflareAPIError, CloudflareClient
 API_ROOT = "https://api.cloudflare.com/client/v4/accounts"
 PER_PAGE = 100
 MAX_PAGES = 100
-MAX_PROBE_LISTS = 50
+MAX_PROBE_LISTS = 101
 REQUEST_TIMEOUT = 30
 PUBLISHED_GATEWAY_LIST_DEFAULT = 100
 
@@ -247,7 +247,7 @@ def main() -> int:
         type=int,
         default=0,
         help=(
-            "Opt-in active probe: temporarily create up to 1-50 empty Gateway "
+            "Opt-in active probe: temporarily create up to 101 empty Gateway "
             "lists, then delete them. Default 0 is read-only."
         ),
     )
