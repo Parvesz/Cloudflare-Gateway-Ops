@@ -49,6 +49,7 @@ jobs:
     outputs:
       enabled: ${{ steps.state.outputs.enabled }}
       max_lists: ${{ steps.state.outputs.max_lists }}
+      hagezi_filter: ${{ steps.state.outputs.hagezi_filter }}
     steps:
       - uses: actions/checkout@v7
       - name: Read the setup marker
@@ -87,7 +88,11 @@ jobs:
               max_lists = 0
 
           print(f"enabled={str(enabled).lower()}")
+          selected = state.get("hagezi_filter", "Pro++") if enabled and setup_path.is_file() else "Pro++"
+          if selected not in {"Pro++", "Pro", "Normal", "Light"}:
+              raise SystemExit("Saved HaGeZi filter is not supported.")
           print(f"max_lists={max_lists}")
+          print(f"hagezi_filter={selected}")
           PY
 
   update:
@@ -114,7 +119,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-      - name: Run HaGeZi Pro++ updater
+      - name: Run selected HaGeZi updater
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.task == 'dry_run' && 'true' || 'false' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -125,6 +130,7 @@ jobs:
           MAX_DOMAIN_SHRINK_PERCENT: "50"
           # Set only after verifying this account's allowance. Default 0 prevents growth.
           MAX_GATEWAY_LISTS: ${{ needs.setup_state.outputs.max_lists }}
+          HAGEZI_FILTER: ${{ needs.setup_state.outputs.hagezi_filter }}
           MAX_LISTS_WARNING: ${{ vars.MAX_LISTS_WARNING || '270' }}
           MAX_PAGINATION_PAGES: "100"
         run: python -u update_gateway.py
