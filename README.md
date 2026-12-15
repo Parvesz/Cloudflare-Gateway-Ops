@@ -10,7 +10,7 @@ Create an independent copy in your own GitHub account with **[Use this template]
 
 Cloudflare Gateway Ops keeps the HaGeZi Pro++ domain blocklist synchronized with your Cloudflare Gateway DNS filtering setup. It also includes policy checks, list inventory, capacity checks, and a carefully scoped cleanup tool.
 
-> **You do not need to know Python, install Python, or run commands on your computer.** Set up the repository once, add two Cloudflare details to GitHub, and GitHub Actions runs the scheduled tasks for you.
+> **You do not need to know Python, install Python, or run commands on your computer.** Set up the repository once and add two Cloudflare details to GitHub. GitHub Actions handles the maintenance; in template-created repositories, scheduled write operations start only after you explicitly enable them.
 
 ## What it does
 
@@ -91,19 +91,19 @@ Cloudflare limits can vary by account or plan. Do not copy another person's quot
 
 ### 4. Run the first update
 
-For a repository created from this template, begin with a read-only audit and then a dry run. Do not enable the scheduled updater until you have reviewed the dry-run report and completed the first manual update.
+For a repository created from this template, start with read-only checks. Do not enable the scheduled updater until you have reviewed the dry-run report and completed the first manual update.
 
 1. Open the repository's **Actions** tab.
 2. If GitHub asks you to enable Actions, choose **I understand my workflows, go ahead and enable them**.
 3. Select **Cloudflare Gateway Maintenance** from the workflow list.
-4. Select **Run workflow**.
-5. Choose `dry_run` first and run it.
-6. Open the run and download the `gateway-dry-run-plan` artifact. Review the proposed changes and capacity report.
+4. Select **Run workflow**, choose `audit`, and run it. This checks the managed policy without changing Gateway.
+5. Run the workflow again with `dry_run`.
+6. Open that run and download the `gateway-dry-run-plan` artifact. Review the proposed changes and capacity report.
 7. Only after reviewing the plan, run the workflow again with the `update` task to apply changes.
 
 The dry run reads your current Gateway configuration and the upstream blocklist, but it blocks all Cloudflare write requests. It does not create, edit, or delete lists or policies. The real `update` task can make those changes.
 
-That's it. You do not need to keep your computer on. GitHub runs the scheduled work for you.
+After the manual update succeeds, enable automatic synchronization by adding the `ENABLE_SCHEDULED_UPDATES=true` repository variable as described in [Automatic schedule](#automatic-schedule). You do not need to keep your computer on; GitHub Actions runs enabled scheduled tasks for you.
 
 ## Moving from the previous repository
 
