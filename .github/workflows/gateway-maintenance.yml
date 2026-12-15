@@ -70,6 +70,7 @@ jobs:
 
           enabled = repository == "Parvesz/Cloudflare-Gateway-Ops"
           configured_limit = override or "0"
+          state = {}
 
           if not enabled and setup_path.is_file():
               with setup_path.open(encoding="utf-8") as source:
