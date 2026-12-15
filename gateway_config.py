@@ -47,7 +47,7 @@ _FILTERS = {
     },
 }
 
-SELECTED_FILTER = os.environ.get("HAGEZI_FILTER", "Pro++").strip()
+SELECTED_FILTER = (os.environ.get("HAGEZI_FILTER") or "Pro++").strip()
 if SELECTED_FILTER not in _FILTERS:
     raise ValueError(
         f"Unsupported HAGEZI_FILTER={SELECTED_FILTER!r}; choose Pro++, Pro, Normal, or Light."
