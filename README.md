@@ -8,7 +8,7 @@
 
 Create an independent copy in your own GitHub account with **[Use this template](https://github.com/Parvesz/Cloudflare-Gateway-Ops/generate)**. Each installation uses its own GitHub Actions secrets and its own Cloudflare account credentials; this repository does not share or transfer secrets.
 
-Cloudflare Gateway Ops keeps the HaGeZi Pro++ domain blocklist synchronized with your Cloudflare Gateway DNS filtering setup. It also includes policy checks, list inventory, capacity checks, and a carefully scoped cleanup tool.
+Cloudflare Gateway Ops keeps a selected HaGeZi domain blocklist synchronized with your Cloudflare Gateway DNS filtering setup. It also includes policy checks, list inventory, capacity checks, and a carefully scoped cleanup tool.
 
 > **You do not need to know Python, install Python, or run commands on your computer.** Create your copy, save two Cloudflare details as GitHub Secrets, then use the **Start Cloudflare Protection** button. The guided workflow handles the checks, initial setup, verification, and scheduled maintenance.
 
@@ -30,7 +30,7 @@ Cloudflare Gateway Ops does not install a DNS server, VPN, browser extension, or
 
 The filtering happens in **your Cloudflare Zero Trust Gateway account**. This repository only maintains the Gateway DNS policy and custom lists through Cloudflare's API.
 
-The automatic updater currently manages **HaGeZi Pro++ only**. It does not automatically merge unrelated blocklists or manage policies and lists that you created yourself.
+The guided setup tries HaGeZi Pro++ first, then automatically falls back to Pro, Normal, or Light if a higher tier's public source is unavailable or fails source validation. It chooses the strongest tier that passes validation. It does not switch tiers because Cloudflare credentials, permissions, API access, or account quota failed. It does not automatically merge unrelated blocklists or manage policies and lists that you created yourself.
 
 ## Set it up — four simple steps
 
@@ -70,13 +70,13 @@ Save both secrets. You do not need to create any other setting for normal first-
 
 ### Step 4 — Start protection with one click
 
-[![Start Cloudflare Protection](https://img.shields.io/badge/4_Start_protection-Run_setup-1f6feb?logo=githubactions&logoColor=white)](./actions/workflows/start-protection.yml)
+[![Start Cloudflare Protection](https://img.shields.io/badge/4_Start_protection-Run_setup-1f6feb?logo=githubactions&logoColor=white)](.github/workflows/start-protection.yml)
 
 1. Open the **Actions** tab in your new repository.
 2. Select **Start Cloudflare Protection**.
 3. Click **Run workflow**. You do not need to select any technical options.
 
-**That one run does the setup for you.** It checks your credentials and current Gateway list usage, builds a safety-checked preview, applies the HaGeZi Pro++ lists and managed DNS policy, verifies the result, and enables scheduled maintenance after successful verification.
+**That one run does the setup for you.** It checks your credentials and current Gateway list usage, builds a safety-checked preview, applies the the best available HaGeZi list and managed DNS policy, verifies the result, and enables scheduled maintenance after successful verification.
 
 > **Important:** clicking **Run workflow** authorizes this project to create or update only its managed HaGeZi Pro++ Gateway lists and DNS policy. It does not run the cleanup/uninstall tool or manage your other policies and lists. If a safety check fails, the workflow stops and does not enable the schedule.
 
