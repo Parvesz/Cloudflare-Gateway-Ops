@@ -1,0 +1,232 @@
+name: Start Cloudflare Protection
+run-name: Start Cloudflare Protection for ${{ github.repository }}
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-gateway-resource-writes
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  setup:
+    name: Install and verify Gateway protection
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out your repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install project requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Check that your Cloudflare details are saved
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_API_TOKEN}" ]]; then
+            echo "::error title=Cloudflare token missing::Open Settings → Secrets and variables → Actions → Secrets and add CLOUDFLARE_API_TOKEN."
+            exit 1
+          fi
+          if [[ -z "${CLOUDFLARE_ACCOUNT_ID}" ]]; then
+            echo "::error title=Cloudflare account ID missing::Open Settings → Secrets and variables → Actions → Secrets and add CLOUDFLARE_ACCOUNT_ID."
+            exit 1
+          fi
+          echo "Both required Cloudflare values are present. Their contents are not printed."
+
+      - name: Check current Gateway list usage (read-only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -u check_gateway_quota.py --probe-count 0
+
+      - name: Choose a safe list ceiling
+        id: list_limit
+        shell: bash
+        env:
+          MAX_GATEWAY_LISTS_OVERRIDE: ${{ vars.MAX_GATEWAY_LISTS }}
+        run: |
+          set -euo pipefail
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+
+          with open("gateway_quota_report.json", encoding="utf-8") as source:
+              inventory = json.load(source)
+
+          current_count = int(inventory["gateway_lists_in_use"])
+          override = os.environ.get("MAX_GATEWAY_LISTS_OVERRIDE", "").strip()
+
+          if override:
+              try:
+                  value = int(override)
+              except ValueError as exc:
+                  raise SystemExit("MAX_GATEWAY_LISTS must be a whole number.") from exc
+              if value < 0:
+                  raise SystemExit("MAX_GATEWAY_LISTS cannot be negative.")
+              origin = "your configured repository variable"
+          else:
+              value = max(100, current_count)
+              origin = "the guided setup default"
+
+          print(f"value={value}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Gateway list capacity
+
+")
+              summary.write(f"- Current lists in your account: **{current_count}**
+")
+              summary.write(f"- Safety ceiling for this run: **{value}** ({origin})
+")
+          PY
+
+      - name: Preview the update and run safety checks
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DRY_RUN: "true"
+          AUTO_APPLY_AFTER_DRY_RUN: "true"
+          CHECK_VERSIONS: "true"
+          FRESH_START: "false"
+          MIN_DOMAIN_COUNT: "100000"
+          MAX_DOMAIN_SHRINK_PERCENT: "50"
+          MAX_GATEWAY_LISTS: ${{ steps.list_limit.outputs.value }}
+          MAX_LISTS_WARNING: "270"
+          MAX_PAGINATION_PAGES: "100"
+        run: python -u update_gateway.py
+
+      - name: Confirm the preview passed before applying changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+
+          with open("gateway_dry_run_report.json", encoding="utf-8") as source:
+              report = json.load(source)
+
+          if report.get("mode") != "dry_run":
+              raise SystemExit("Setup stopped: the safety preview did not produce a valid dry-run report.")
+
+          if report.get("status") not in {"plan_ready", "no_changes"}:
+              raise SystemExit(f"Setup stopped: unexpected preview status: {report.get('status')!r}")
+
+          safety = report.get("safety") or {}
+          if safety.get("cloudflare_writes_performed") is not False:
+              raise SystemExit("Setup stopped: the preview did not confirm that Cloudflare remained unchanged.")
+
+          if safety.get("writes_blocked_at_request_layer") is not True:
+              raise SystemExit("Setup stopped: the preview did not confirm that write requests were blocked.")
+
+          if report.get("status") == "plan_ready" and safety.get("manual_review_required_before_running_update") is not False:
+              raise SystemExit("Setup stopped: automatic application was not authorized by this setup workflow.")
+
+          changes = report.get("changes") or {}
+          capacity = report.get("capacity") or {}
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Safety preview passed
+
+")
+              summary.write(f"- Preview status: **{report['status']}**
+")
+              summary.write(f"- Domains in the source: **{(report.get('source') or {}).get('target_domain_count', 0):,}**
+")
+              summary.write(f"- New lists planned: **{len(changes.get('new_lists') or [])}**
+")
+              summary.write(f"- Projected peak account lists: **{capacity.get('projected_peak_account_lists', capacity.get('account_list_count', 'not applicable'))}**
+")
+              summary.write("- No Cloudflare writes occurred during the preview.
+")
+          PY
+
+      - name: Save the setup preview and inventory
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gateway-first-run-report-${{ github.run_id }}
+          path: |
+            gateway_dry_run_report.json
+            gateway_quota_report.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Apply the validated HaGeZi Pro++ setup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DRY_RUN: "false"
+          CHECK_VERSIONS: "true"
+          FRESH_START: "false"
+          MIN_DOMAIN_COUNT: "100000"
+          MAX_DOMAIN_SHRINK_PERCENT: "50"
+          MAX_GATEWAY_LISTS: ${{ steps.list_limit.outputs.value }}
+          MAX_LISTS_WARNING: "270"
+          MAX_PAGINATION_PAGES: "100"
+        run: python -u update_gateway.py
+
+      - name: Verify the managed Gateway policy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -u gateway_audit.py
+
+      - name: Refresh the list inventory
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -u check_gateway_quota.py --probe-count 0
+
+      - name: Turn on automatic maintenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAX_GATEWAY_LISTS_VALUE: ${{ steps.list_limit.outputs.value }}
+        run: |
+          set -euo pipefail
+          gh variable set MAX_GATEWAY_LISTS --body "$MAX_GATEWAY_LISTS_VALUE" --repo "$GITHUB_REPOSITORY"
+          gh variable set ENABLE_SCHEDULED_UPDATES --body "true" --repo "$GITHUB_REPOSITORY"
+
+      - name: Show completion instructions
+        if: success()
+        shell: bash
+        run: |
+          {
+            echo "## Cloudflare Gateway protection is ready"
+            echo
+            echo "Your HaGeZi Pro++ managed lists and DNS policy were updated and verified."
+            echo "Automatic maintenance is enabled for this repository."
+            echo
+            echo "- Synchronization: every three hours."
+            echo "- Read-only audit and inventory: every Monday."
+            echo "- You can view future runs in the **Actions** tab."
+            echo
+            echo "This workflow did not run the cleanup/uninstall operation."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show help if setup stopped
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "## Setup needs attention"
+            echo
+            echo "The setup did not reach its final verification step, so automatic scheduled maintenance was not enabled."
+            echo "Open the failed step above and read its error message."
+            echo
+            echo "If the error says the list ceiling is too low, verify your Cloudflare account's actual Gateway list allowance before setting the `MAX_GATEWAY_LISTS` repository variable."
+            echo "Do not guess a higher limit. After correcting the stated issue, run **Start Cloudflare Protection** again."
+          } >> "$GITHUB_STEP_SUMMARY"
