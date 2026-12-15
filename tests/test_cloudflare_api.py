@@ -1,3 +1,4 @@
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -132,9 +133,11 @@ class FakeAsyncSession:
     def __init__(self, responses):
         self.responses = iter(responses)
         self.calls = []
+        self.call_times = []
 
     def request(self, method, url, **kwargs):
         self.calls.append((method, url, kwargs))
+        self.call_times.append(time.monotonic())
         item = next(self.responses)
         if isinstance(item, BaseException):
             raise item
@@ -188,11 +191,27 @@ class AsyncRetrySafetyTests(unittest.IsolatedAsyncioTestCase):
         ])
         with patch("cloudflare_api.asyncio.sleep") as sleep:
             result = await async_api_request(
-                session, "POST", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists", {"name": "probe"}, retries=2
+                session, "POST", "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists", {"name": "probe"}, retries=2, write_min_interval=0
             )
         self.assertEqual(result["status"], 200)
         self.assertEqual(len(session.calls), 2)
         sleep.assert_awaited_once()
+ 
+    async def test_writes_are_spaced_even_when_called_sequentially(self):
+        session = FakeAsyncSession([FakeAsyncResponse(200), FakeAsyncResponse(200)])
+        url = "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists"
+        await async_api_request(session, "PATCH", url, {"append": []}, retries=1, write_min_interval=0.03)
+        await async_api_request(session, "PATCH", url, {"append": []}, retries=1, write_min_interval=0.03)
+        self.assertEqual(len(session.calls), 2)
+        self.assertGreaterEqual(session.call_times[1] - session.call_times[0], 0.02)
+
+    async def test_read_only_calls_do_not_use_write_pacing(self):
+        session = FakeAsyncSession([FakeAsyncResponse(200), FakeAsyncResponse(200)])
+        url = "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists"
+        await async_api_request(session, "GET", url, retries=1, write_min_interval=0.5)
+        await async_api_request(session, "GET", url, retries=1, write_min_interval=0.5)
+        self.assertEqual(len(session.calls), 2)
+        self.assertLess(session.call_times[1] - session.call_times[0], 0.3)
 
 
 class SharedPaginationTests(unittest.TestCase):
