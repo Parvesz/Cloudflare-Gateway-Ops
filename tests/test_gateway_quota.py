@@ -29,7 +29,7 @@ class ProbeCountValidationTests(unittest.TestCase):
     def test_probe_count_of_50_is_allowed(self):
         validate_probe_count(50)
 
-    def test_probe_count_above_50_is_rejected(self):
+    def test_probe_count_of_101_is_allowed(self):
         validate_probe_count(101)
 
     def test_probe_count_above_101_is_rejected(self):
