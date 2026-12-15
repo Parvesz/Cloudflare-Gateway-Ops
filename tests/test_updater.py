@@ -112,6 +112,16 @@ class AmbiguousListPatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
 
 
+class AutoApplyConfigurationTests(unittest.TestCase):
+    def test_auto_apply_after_dry_run_is_opt_in(self):
+        self.assertFalse(updater._env_bool("AUTO_APPLY_AFTER_DRY_RUN", False))
+        os.environ["AUTO_APPLY_AFTER_DRY_RUN"] = "true"
+        try:
+            self.assertTrue(updater._env_bool("AUTO_APPLY_AFTER_DRY_RUN", False))
+        finally:
+            os.environ.pop("AUTO_APPLY_AFTER_DRY_RUN", None)
+
+
 class RequestSafetyTests(unittest.TestCase):
     def test_dry_run_blocks_sync_writes_before_the_client_is_called(self):
         with patch.object(updater, "DRY_RUN", True):
