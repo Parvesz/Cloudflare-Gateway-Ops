@@ -14,8 +14,8 @@ Cloudflare Gateway Ops keeps a selected HaGeZi domain blocklist synchronized wit
 
 ## What it does
 
-- **Blocklist synchronization** — downloads the HaGeZi Pro++ only-domains list, validates it, normalizes domains, removes duplicates, and synchronizes the required entries to Cloudflare.
-- **Managed DNS policy** — maintains the project's `Hagezi Pro++` DNS policy and the lists it owns.
+- **Blocklist synchronization** — downloads the selected HaGeZi only-domains list, validates it, normalizes domains, removes duplicates, and synchronizes the required entries to Cloudflare.
+- **Managed DNS policy** — maintains the selected HaGeZi DNS policy and the lists it owns.
 - **Dry-run preview** — calculates the proposed list, entry, quota, and policy changes without sending any Cloudflare write requests; saves a JSON report as a GitHub Actions artifact.
 - **Safe updates** — checks source size, guards against unexpectedly large list reductions, checks projected list usage, verifies policy references, and applies changes only when needed.
 - **Gateway audit** — checks the managed policy, its list references, and selected logging/privacy settings without changing them.
@@ -70,7 +70,7 @@ Save both secrets. You do not need to create any other setting for normal first-
 
 ### Step 4 — Start protection with one click
 
-[![Start Cloudflare Protection](https://img.shields.io/badge/4_Start_protection-Run_setup-1f6feb?logo=githubactions&logoColor=white)](.github/workflows/start-protection.yml)
+[![Start Cloudflare Protection](https://img.shields.io/badge/4_Start_protection-Run_setup-1f6feb?logo=githubactions&logoColor=white)](https://github.com/Parvesz/Cloudflare-Gateway-Ops/actions/workflows/start-protection.yml)
 
 1. Open the **Actions** tab in your new repository.
 2. Select **Start Cloudflare Protection**.
