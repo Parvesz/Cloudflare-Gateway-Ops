@@ -56,51 +56,29 @@ jobs:
           fi
           echo "Both required Cloudflare values are present. Their contents are not printed."
 
-      - name: Automatically select the strongest healthy HaGeZi list
-        id: filter
-        run: python select_hagezi_filter.py >> "$GITHUB_OUTPUT"
-
-      - name: Check current Gateway list usage (read-only)
+      - name: Detect the Gateway list limit (temporary test lists are cleaned up)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python -u check_gateway_quota.py --probe-count 0
+        run: python -u check_gateway_quota.py --probe-count 101
 
-      - name: Choose a safe list ceiling
-        id: list_limit
-        shell: bash
+      - name: Detect the maximum entries per list (temporary test list is cleaned up)
         env:
-          MAX_GATEWAY_LISTS_OVERRIDE: ${{ vars.MAX_GATEWAY_LISTS }}
-        run: |
-          set -euo pipefail
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          import os
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -u probe_gateway_list_entries.py --max-entries 10000 --batch-size 100
 
-          with open("gateway_quota_report.json", encoding="utf-8") as source:
-              inventory = json.load(source)
+      - name: Derive verified account limits
+        id: capacity
+        run: python -u derive_gateway_capacity.py
 
-          current_count = int(inventory["gateway_lists_in_use"])
-          override = os.environ.get("MAX_GATEWAY_LISTS_OVERRIDE", "").strip()
-
-          if override:
-              try:
-                  value = int(override)
-              except ValueError as exc:
-                  raise SystemExit("MAX_GATEWAY_LISTS must be a whole number.") from exc
-              if value < 0:
-                  raise SystemExit("MAX_GATEWAY_LISTS cannot be negative.")
-              origin = "your configured repository variable"
-          else:
-              value = max(100, current_count)
-              origin = "the guided setup default"
-
-          print(f"value={value}")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write("## Gateway list capacity\n\n")
-              summary.write(f"- Current lists in your account: **{current_count}**\n")
-              summary.write(f"- Safety ceiling for this run: **{value}** ({origin})\n")
-          PY
+      - name: Automatically select the strongest healthy HaGeZi list that fits
+        id: filter
+        run: >-
+          python select_hagezi_filter.py
+          --max-lists "${{ steps.capacity.outputs.max_gateway_lists }}"
+          --max-entries "${{ steps.capacity.outputs.max_entries_per_gateway_list }}"
+          --current-lists "${{ steps.capacity.outputs.current_gateway_lists }}"
 
       - name: Preview the update and run safety checks
         env:
@@ -111,9 +89,9 @@ jobs:
           AUTO_APPLY_AFTER_DRY_RUN: "true"
           CHECK_VERSIONS: "true"
           FRESH_START: "false"
-          MIN_DOMAIN_COUNT: "100000"
           MAX_DOMAIN_SHRINK_PERCENT: "50"
-          MAX_GATEWAY_LISTS: ${{ steps.list_limit.outputs.value }}
+          MAX_GATEWAY_LISTS: ${{ steps.capacity.outputs.max_gateway_lists }}
+          MAX_ENTRIES_PER_GATEWAY_LIST: ${{ steps.capacity.outputs.max_entries_per_gateway_list }}
           MAX_LISTS_WARNING: "270"
           MAX_PAGINATION_PAGES: "100"
         run: python -u update_gateway.py
@@ -161,6 +139,7 @@ jobs:
           path: |
             gateway_dry_run_report.json
             gateway_quota_report.json
+            gateway_entry_capacity_report.json
           if-no-files-found: warn
           retention-days: 30
 
@@ -174,7 +153,8 @@ jobs:
           FRESH_START: "false"
           MIN_DOMAIN_COUNT: "100000"
           MAX_DOMAIN_SHRINK_PERCENT: "50"
-          MAX_GATEWAY_LISTS: ${{ steps.list_limit.outputs.value }}
+          MAX_GATEWAY_LISTS: ${{ steps.capacity.outputs.max_gateway_lists }}
+          MAX_ENTRIES_PER_GATEWAY_LIST: ${{ steps.capacity.outputs.max_entries_per_gateway_list }}
           MAX_LISTS_WARNING: "270"
           MAX_PAGINATION_PAGES: "100"
         run: python -u update_gateway.py
@@ -195,7 +175,8 @@ jobs:
       - name: Save the completed setup state for scheduled maintenance
         env:
           GH_TOKEN: ${{ github.token }}
-          MAX_GATEWAY_LISTS_VALUE: ${{ steps.list_limit.outputs.value }}
+          MAX_GATEWAY_LISTS_VALUE: ${{ steps.capacity.outputs.max_gateway_lists }}
+          MAX_ENTRIES_PER_GATEWAY_LIST_VALUE: ${{ steps.capacity.outputs.max_entries_per_gateway_list }}
           HAGEZI_FILTER_VALUE: ${{ steps.filter.outputs.selected_filter }}
         run: |
           set -euo pipefail
@@ -208,10 +189,16 @@ jobs:
           repository = os.environ["GITHUB_REPOSITORY"]
           branch = os.environ["GITHUB_REF_NAME"]
           max_lists = int(os.environ["MAX_GATEWAY_LISTS_VALUE"])
+          max_entries = int(os.environ["MAX_ENTRIES_PER_GATEWAY_LIST_VALUE"])
           selected_filter = os.environ["HAGEZI_FILTER_VALUE"]
           path = f"repos/{repository}/contents/.github/gateway-ops-setup.json"
           payload = json.dumps(
-              {"setup_complete": True, "max_gateway_lists": max_lists, "hagezi_filter": selected_filter},
+              {
+                  "setup_complete": True,
+                  "max_gateway_lists": max_lists,
+                  "max_entries_per_gateway_list": max_entries,
+                  "hagezi_filter": selected_filter,
+              },
               indent=2,
           ) + "\n"
           encoded = base64.b64encode(payload.encode("utf-8")).decode("ascii")
