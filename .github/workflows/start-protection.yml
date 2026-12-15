@@ -56,6 +56,10 @@ jobs:
           fi
           echo "Both required Cloudflare values are present. Their contents are not printed."
 
+      - name: Automatically select the strongest healthy HaGeZi list
+        id: filter
+        run: python select_hagezi_filter.py >> "$GITHUB_OUTPUT"
+
       - name: Check current Gateway list usage (read-only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -102,6 +106,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HAGEZI_FILTER: ${{ steps.filter.outputs.selected_filter }}
           DRY_RUN: "true"
           AUTO_APPLY_AFTER_DRY_RUN: "true"
           CHECK_VERSIONS: "true"
@@ -163,6 +168,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HAGEZI_FILTER: ${{ steps.filter.outputs.selected_filter }}
           DRY_RUN: "false"
           CHECK_VERSIONS: "true"
           FRESH_START: "false"
@@ -189,6 +195,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MAX_GATEWAY_LISTS_VALUE: ${{ steps.list_limit.outputs.value }}
+          HAGEZI_FILTER_VALUE: ${{ steps.filter.outputs.selected_filter }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -200,9 +207,10 @@ jobs:
           repository = os.environ["GITHUB_REPOSITORY"]
           branch = os.environ["GITHUB_REF_NAME"]
           max_lists = int(os.environ["MAX_GATEWAY_LISTS_VALUE"])
+          selected_filter = os.environ["HAGEZI_FILTER_VALUE"]
           path = f"repos/{repository}/contents/.github/gateway-ops-setup.json"
           payload = json.dumps(
-              {"setup_complete": True, "max_gateway_lists": max_lists},
+              {"setup_complete": True, "max_gateway_lists": max_lists, "hagezi_filter": selected_filter},
               indent=2,
           ) + "\n"
           encoded = base64.b64encode(payload.encode("utf-8")).decode("ascii")
@@ -233,7 +241,7 @@ jobs:
           {
             echo "## Cloudflare Gateway protection is ready"
             echo
-            echo "Your HaGeZi Pro++ managed lists and DNS policy were updated and verified."
+            echo "Your HaGeZi ${{ steps.filter.outputs.selected_filter }} managed lists and DNS policy were updated and verified."
             echo "Scheduled maintenance is now enabled for this repository."
             echo
             echo "- Synchronization: every three hours."
