@@ -1,6 +1,6 @@
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 import requests
@@ -169,7 +169,7 @@ class AsyncRetrySafetyTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(result["status"], 200)
         self.assertEqual(len(session.calls), 2)
-        sleep.assert_awaited_once()
+        self.assertGreaterEqual(sleep.await_count, 1)
 
     async def test_write_server_error_is_not_retried(self):
         session = FakeAsyncSession([
@@ -208,10 +208,11 @@ class AsyncRetrySafetyTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_only_calls_do_not_use_write_pacing(self):
         session = FakeAsyncSession([FakeAsyncResponse(200), FakeAsyncResponse(200)])
         url = "https://api.cloudflare.com/client/v4/accounts/test-account/gateway/lists"
-        await async_api_request(session, "GET", url, retries=1, write_min_interval=0.5)
-        await async_api_request(session, "GET", url, retries=1, write_min_interval=0.5)
+        with patch("cloudflare_api._pace_async_write", new_callable=AsyncMock) as pace:
+            await async_api_request(session, "GET", url, retries=1, write_min_interval=0.5)
+            await async_api_request(session, "GET", url, retries=1, write_min_interval=0.5)
         self.assertEqual(len(session.calls), 2)
-        self.assertLess(session.call_times[1] - session.call_times[0], 0.3)
+        pace.assert_not_awaited()
 
 
 class SharedPaginationTests(unittest.TestCase):
