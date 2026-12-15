@@ -12,6 +12,7 @@ import logging
 import os
 import time
 from typing import Any, Callable
+from weakref import WeakKeyDictionary
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -378,6 +379,29 @@ class CloudflareClient:
         self.session.close()
 
 
+# One pacing lock per event loop. Weak keys avoid retaining closed asyncio.run() loops.
+_ASYNC_WRITE_PACERS: WeakKeyDictionary[Any, tuple[asyncio.Lock, float]] = WeakKeyDictionary()
+
+
+async def _pace_async_write(minimum_interval: float) -> None:
+    """Serialize asynchronous writes and enforce a minimum start-to-start interval."""
+    if minimum_interval <= 0:
+        return
+    loop = asyncio.get_running_loop()
+    state = _ASYNC_WRITE_PACERS.get(loop)
+    if state is None:
+        state = (asyncio.Lock(), 0.0)
+        _ASYNC_WRITE_PACERS[loop] = state
+
+    lock = state[0]
+    async with lock:
+        _, last_started = _ASYNC_WRITE_PACERS[loop]
+        wait_for = minimum_interval - (loop.time() - last_started)
+        if wait_for > 0:
+            await asyncio.sleep(wait_for)
+        _ASYNC_WRITE_PACERS[loop] = (lock, loop.time())
+
+
 async def async_api_request(
     session: aiohttp.ClientSession,
     method: str,
@@ -388,6 +412,7 @@ async def async_api_request(
     retries: int = DEFAULT_RETRIES,
     backoff_factor: int = DEFAULT_BACKOFF,
     max_retry_delay: int = DEFAULT_MAX_RETRY_DELAY,
+    write_min_interval: float = 1.0,
 ) -> dict[str, Any]:
     """Send an async request without blindly retrying ambiguous writes.
 
@@ -400,9 +425,13 @@ async def async_api_request(
     verb = method.upper()
     safe_to_retry = verb in {"GET", "HEAD", "OPTIONS"}
     attempts = max(1, retries)
+    if write_min_interval < 0:
+        raise ValueError("write_min_interval cannot be negative.")
 
     for attempt in range(1, attempts + 1):
         try:
+            if not safe_to_retry:
+                await _pace_async_write(write_min_interval)
             kwargs: dict[str, Any] = {"timeout": aiohttp.ClientTimeout(total=timeout)}
             if data is not None:
                 kwargs["json"] = data
