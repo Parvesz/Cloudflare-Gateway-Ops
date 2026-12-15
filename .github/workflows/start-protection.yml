@@ -74,11 +74,12 @@ jobs:
 
       - name: Automatically select the strongest healthy HaGeZi list that fits
         id: filter
-        run: >-
-          python select_hagezi_filter.py
-          --max-lists "${{ steps.capacity.outputs.max_gateway_lists }}"
-          --max-entries "${{ steps.capacity.outputs.max_entries_per_gateway_list }}"
-          --current-lists "${{ steps.capacity.outputs.current_gateway_lists }}"
+        run: |
+          python select_hagezi_filter.py \
+            --max-lists "${{ steps.capacity.outputs.max_gateway_lists }}" \
+            --max-entries "${{ steps.capacity.outputs.max_entries_per_gateway_list }}" \
+            --current-lists "${{ steps.capacity.outputs.current_gateway_lists }}" \
+            >> "$GITHUB_OUTPUT"
 
       - name: Preview the update and run safety checks
         env:
