@@ -4,13 +4,10 @@ from __future__ import annotations
 import os
 import re
 
-POLICY_NAME = "Hagezi Pro++"
-LIST_PREFIX = "Hagezi_Pro++_List_"
 GATEWAY_LIST_ID_PATTERN = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 GATEWAY_LIST_ID_RE = re.compile(GATEWAY_LIST_ID_PATTERN)
 
-# Only the standard HaGeZi DNS wildcard-domains format is supported here.
-# The setup workflow selects the strongest feed that passes source validation.
+# First-run setup selects the strongest valid tier that fits measured capacity.
 _FILTERS = {
     "Pro++": {
         "name": "Hagezi Pro++",
@@ -19,10 +16,6 @@ _FILTERS = {
         "backup_url2": "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/pro.plus-onlydomains.txt",
         "backup_url3": "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro.plus-onlydomains.txt",
         "minimum_domains": 200000,
-        "minimum_domains": 200000,
-        "minimum_domains": 170000,
-        "minimum_domains": 130000,
-        "minimum_domains": 50000,
         "priority": 10000,
     },
     "Pro": {
