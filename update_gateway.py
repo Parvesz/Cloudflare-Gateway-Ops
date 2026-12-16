@@ -16,7 +16,16 @@ import math
 from typing import Dict, List, Optional
 from datetime import datetime
 
-from gateway_config import BLOCKLISTS, GATEWAY_LIST_ID_RE
+from gateway_config import (
+    BLOCKLISTS,
+    GATEWAY_LIST_ID_RE,
+    LEGACY_MANAGED_BY,
+    MANAGED_BY,
+    is_managed_list,
+    is_managed_policy,
+    is_valid_domain,
+    referenced_list_ids,
+)
 
 from cloudflare_api import (
     CloudflareClient,
@@ -96,8 +105,6 @@ MAX_DOMAIN_SHRINK_PERCENT = _env_float(
     "MAX_DOMAIN_SHRINK_PERCENT", 50, minimum=0, maximum=100
 )
 ALLOW_LARGE_SHRINK = _env_bool("ALLOW_LARGE_SHRINK", False)
-MANAGED_BY = "Cloudflare-Gateway-Ops"
-LEGACY_MANAGED_BY = "Cloudflare-Gateway-Adblock-Updater"
 API_DELAY = _env_float("API_DELAY_SECONDS", 0.5, minimum=0)
 
 # Async configuration
@@ -339,12 +346,40 @@ def check_api_response(response: requests.Response, action: str) -> Dict:
     return parse_response(response, action)
 
 
-def is_valid_domain(domain: str) -> bool:
-    """Validate a bare DNS domain from an only-domains source."""
-    if not domain or len(domain) > 253:
-        return False
-    pattern = r'(?i)^([a-z0-9]+(-+[a-z0-9]+)*\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'
-    return bool(re.match(pattern, domain.lower()))
+def build_remote_domain_map(list_contents: Dict[str, List[str]]) -> Dict[str, str]:
+    """Map domains to lists, refusing ambiguous multi-list duplicates.
+
+    The updater expects a domain to have one canonical managed list owner. If an
+    old/manual change has duplicated a domain across lists, stop before planning
+    patches so a stale copy cannot silently survive the next synchronization.
+    """
+    remote_map: Dict[str, str] = {}
+    duplicates: Dict[str, set[str]] = {}
+    for list_id, domains in list_contents.items():
+        for domain in domains:
+            previous_list_id = remote_map.get(domain)
+            if previous_list_id is not None and previous_list_id != list_id:
+                duplicates.setdefault(domain, {previous_list_id}).add(list_id)
+            else:
+                remote_map[domain] = list_id
+
+    if duplicates:
+        examples = [
+            f"{domain} ({', '.join(sorted(list_ids))})"
+            for domain, list_ids in sorted(duplicates.items())[:10]
+        ]
+        suffix = (
+            f"; and {len(duplicates) - len(examples)} more"
+            if len(duplicates) > len(examples)
+            else ""
+        )
+        raise RuntimeError(
+            "Duplicate domains exist across multiple updater-owned Gateway lists. "
+            "Refusing to update until the duplicate inventory is reviewed: "
+            + "; ".join(examples)
+            + suffix
+        )
+    return remote_map
 
 
 def parse_blocklist(content: str) -> tuple:
@@ -363,17 +398,6 @@ def parse_blocklist(content: str) -> tuple:
         if is_valid_domain(domain):
             domains.add(domain)
     return domains, version
-
-
-def is_managed_list(item: Dict, filter_name: str) -> bool:
-    """Recognize updater lists, including lists created by earlier versions."""
-    prefix = f"{filter_name.replace(' ', '_')}_List_"
-    description = item.get('description', '').lower()
-    return item.get('name', '').startswith(prefix) and (
-        MANAGED_BY.lower() in description
-        or LEGACY_MANAGED_BY.lower() in description
-        or f"{filter_name} chunk".lower() in description
-    )
 
 
 def find_newly_created_managed_lists(
@@ -400,28 +424,6 @@ def find_newly_created_managed_lists(
         ):
             discovered.append(item)
     return discovered
-
-
-def is_managed_policy(rule: Dict, filter_name: str) -> bool:
-    """Recognize the exact updater policy and legacy policy descriptions."""
-    if rule.get('name') != filter_name:
-        return False
-    description = rule.get('description', '').lower()
-    return MANAGED_BY.lower() in description or LEGACY_MANAGED_BY.lower() in description or (
-        f"block domains from {filter_name}".lower() in description
-    )
-
-
-def referenced_list_ids(rules: List[Dict], excluded_policy_ids: Optional[set] = None) -> set:
-    """Return Gateway list IDs referenced by policies outside the excluded policy IDs."""
-    excluded = excluded_policy_ids or set()
-    referenced = set()
-    for rule in rules:
-        if rule.get('id') in excluded:
-            continue
-        traffic = rule.get('traffic') or ''
-        referenced.update(GATEWAY_LIST_ID_RE.findall(traffic))
-    return referenced
 
 
 def shared_list_ids_to_patch(
@@ -991,11 +993,12 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
             ]
             results = await asyncio.gather(*tasks)
             
+            contents_by_list = {}
             for i, domains in enumerate(results):
                 lst = existing_lists[i]
                 list_capacities[lst['id']] = len(domains)
-                for d in domains:
-                    remote_domain_to_list_map[d] = lst['id']
+                contents_by_list[str(lst['id'])] = domains
+            remote_domain_to_list_map.update(build_remote_domain_map(contents_by_list))
     
     if existing_lists:
         logger.info("📡 Fetching current list contents from Cloudflare...")
