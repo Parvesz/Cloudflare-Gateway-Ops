@@ -115,7 +115,9 @@ The setup marker file is named `.github/gateway-ops-setup.json`. It stores only 
 
 After each push to the `main` branch, GitHub Actions also runs the read-only audit and list inventory jobs. This validates the repository's Cloudflare secrets and read permissions without running the updater or changing Gateway resources.
 
-The updater is scheduled at minute 17 rather than at the start of the hour to reduce the chance of GitHub delaying or dropping a busy-hour schedule. GitHub can still delay scheduled runs during periods of high load.
+For repositories created from this template, GitHub Actions continues to use the native schedule shown above. **This maintained source repository is different:** its recurring jobs are dispatched by the Cloudflare Worker in `cloudflare-scheduler/worker.js`, not by GitHub's built-in scheduler. The source workflow ignores GitHub schedule events only in `Parvesz/Cloudflare-Gateway-Ops` to prevent duplicate work if GitHub later delivers them. The Worker dispatches `update` every three hours and runs the read-only `audit` and `inventory` tasks each Monday at 08:30 UTC.
+
+The maintainer Worker needs one secret named `GITHUB_TOKEN`. Create a **fine-grained personal access token** limited to this repository, grant **Actions: Read and write**, and save it in Cloudflare Dashboard → **Workers & Pages** → `gateway-ops-scheduler` → **Settings** → **Variables and Secrets** → **Add** → **Secret**. Name it `GITHUB_TOKEN`. Never commit the value or paste it into chat. The Worker's read-only `/health` endpoint shows whether the secret is configured, not its value.
 
 ## Advanced: run an individual task manually
 

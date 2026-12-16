@@ -45,6 +45,7 @@ permissions:
 jobs:
   setup_state:
     name: Check whether guided setup is complete
+    if: github.event_name != 'schedule' || github.repository != 'Parvesz/Cloudflare-Gateway-Ops'
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.state.outputs.enabled }}
@@ -111,7 +112,9 @@ jobs:
   update:
     needs: setup_state
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '17 */3 * * *' &&
+      (github.event_name == 'schedule' &&
+       github.repository != 'Parvesz/Cloudflare-Gateway-Ops' &&
+       github.event.schedule == '17 */3 * * *' &&
        needs.setup_state.outputs.enabled == 'true') ||
       (github.event_name == 'workflow_dispatch' && (inputs.task == 'update' || inputs.task == 'dry_run'))
     runs-on: ubuntu-latest
@@ -162,7 +165,9 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.task == 'audit') ||
       (needs.setup_state.outputs.enabled == 'true' &&
        (
-        (github.event_name == 'schedule' && github.event.schedule == '30 8 * * 1') ||
+        (github.event_name == 'schedule' &&
+         github.repository != 'Parvesz/Cloudflare-Gateway-Ops' &&
+         github.event.schedule == '30 8 * * 1') ||
         (github.event_name == 'push' && github.ref == 'refs/heads/main')
        ))
     runs-on: ubuntu-latest
