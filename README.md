@@ -110,12 +110,12 @@ The setup marker file is named `.github/gateway-ops-setup.json`. It stores only 
 
 | Task | Schedule (UTC) | Bangladesh time |
 |---|---|---|
-| Selected HaGeZi synchronization | Every 3 hours | 06:00, 09:00, 12:00, 15:00, 18:00, 21:00, 00:00, 03:00 |
+| Selected HaGeZi synchronization | Every 3 hours | 06:17, 09:17, 12:17, 15:17, 18:17, 21:17, 00:17, 03:17 |
 | Read-only audit and inventory | Every Monday at 08:30 | Every Monday at 14:30 |
 
 After each push to the `main` branch, GitHub Actions also runs the read-only audit and list inventory jobs. This validates the repository's Cloudflare secrets and read permissions without running the updater or changing Gateway resources.
 
-The schedules are managed by GitHub Actions. Scheduled runs can be delayed during busy periods by GitHub.
+The updater is scheduled at minute 17 rather than at the start of the hour to reduce the chance of GitHub delaying or dropping a busy-hour schedule. GitHub can still delay scheduled runs during periods of high load.
 
 ## Advanced: run an individual task manually
 
