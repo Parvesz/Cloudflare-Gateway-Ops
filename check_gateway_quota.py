@@ -18,6 +18,7 @@ from typing import Any
 import requests
 
 from cloudflare_api import CloudflareAPIError, CloudflareClient
+from gateway_config import HAGEZI_TIERS, is_managed_list
 
 API_ROOT = "https://api.cloudflare.com/client/v4/accounts"
 PER_PAGE = 100
@@ -47,23 +48,11 @@ def is_quota_rejection(errors: list[dict[str, Any]]) -> bool:
 
 
 def managed_list_counts(inventory: list[dict[str, Any]]) -> dict[str, int]:
-    """Count existing updater-owned lists that can be reused by each HaGeZi tier."""
-    counts: dict[str, int] = {}
-    for filter_name in ("Hagezi Pro++", "Hagezi Pro", "Hagezi Normal", "Hagezi Light"):
-        prefix = f"{filter_name.replace(' ', '_')}_List_"
-        count = 0
-        for item in inventory:
-            name = str(item.get("name", ""))
-            description = str(item.get("description", "")).lower()
-            owned = (
-                "cloudflare-gateway-ops" in description
-                or "cloudflare-gateway-adblock-updater" in description
-                or f"{filter_name} chunk".lower() in description
-            )
-            if name.startswith(prefix) and owned:
-                count += 1
-        counts[filter_name.removeprefix("Hagezi ")] = count
-    return counts
+    """Count project-owned lists by the shared HaGeZi tier and ownership rules."""
+    return {
+        tier_key: sum(1 for item in inventory if is_managed_list(item, tier["name"]))
+        for tier_key, tier in HAGEZI_TIERS.items()
+    }
 
 
 def validate_probe_count(probe_count: int) -> None:
@@ -150,11 +139,14 @@ class GatewayQuotaChecker:
         quota_reached = False
         stop_reason: str | None = None
         ambiguous_write = False
+        attempted_names: list[str] = []
+        unresolved_probe_names: set[str] = set()
 
         # Each create is attempted once. A timeout is ambiguous and is never
         # blindly retried because POST is not idempotent.
         try:
             for name in probe_names:
+                attempted_names.append(name)
                 try:
                     list_id = self.create_probe_list(name)
                     created_ids.add(list_id)
@@ -162,12 +154,19 @@ class GatewayQuotaChecker:
                 except CloudflareAPIError as exc:
                     # Reconcile by unique name in case the server committed a
                     # create but the client received an error/ambiguous reply.
-                    current = self.get_all_lists()
-                    created_ids.update(
-                        str(item["id"])
-                        for item in current
-                        if item.get("name") in probe_names
-                    )
+                    try:
+                        current = self.get_all_lists()
+                        created_ids.update(
+                            str(item["id"])
+                            for item in current
+                            if item.get("name") in attempted_names
+                        )
+                    except Exception as reconcile_exc:
+                        unresolved_probe_names.update(attempted_names)
+                        stop_reason = (
+                            f"{exc}; inventory reconciliation failed: {reconcile_exc}"
+                        )
+                        break
                     if is_quota_rejection(exc.errors):
                         quota_reached = True
                         stop_reason = str(exc)
@@ -180,21 +179,29 @@ class GatewayQuotaChecker:
                         "Create request ended ambiguously; it was not retried. "
                         f"Reconciling by unique probe name: {exc}"
                     )
-                    current = self.get_all_lists()
-                    created_ids.update(
-                        str(item["id"])
-                        for item in current
-                        if item.get("name") in probe_names
-                    )
+                    try:
+                        current = self.get_all_lists()
+                        created_ids.update(
+                            str(item["id"])
+                            for item in current
+                            if item.get("name") in attempted_names
+                        )
+                    except Exception as reconcile_exc:
+                        unresolved_probe_names.update(attempted_names)
+                        stop_reason += f"; inventory reconciliation failed: {reconcile_exc}"
                     break
                 except RuntimeError as exc:
                     stop_reason = str(exc)
-                    current = self.get_all_lists()
-                    created_ids.update(
-                        str(item["id"])
-                        for item in current
-                        if item.get("name") in probe_names
-                    )
+                    try:
+                        current = self.get_all_lists()
+                        created_ids.update(
+                            str(item["id"])
+                            for item in current
+                            if item.get("name") in attempted_names
+                        )
+                    except Exception as reconcile_exc:
+                        unresolved_probe_names.update(attempted_names)
+                        stop_reason += f"; inventory reconciliation failed: {reconcile_exc}"
                     break
         finally:
             # Only delete resources whose IDs were discovered under this
@@ -208,13 +215,23 @@ class GatewayQuotaChecker:
                         file=sys.stderr,
                     )
 
-        remaining = self.get_all_lists()
-        remaining_probe_lists = [
-            {"id": str(item["id"]), "name": item.get("name")}
-            for item in remaining
-            if item.get("name") in probe_names
-        ]
-        cleanup_verified = not remaining_probe_lists
+        inventory_error = None
+        try:
+            remaining = self.get_all_lists()
+            remaining_probe_lists = [
+                {"id": str(item["id"]), "name": item.get("name")}
+                for item in remaining
+                if item.get("name") in probe_names
+            ]
+        except Exception as exc:
+            remaining = []
+            inventory_error = str(exc)
+            unresolved_probe_names.update(attempted_names)
+            remaining_probe_lists = [
+                {"id": None, "name": name}
+                for name in sorted(unresolved_probe_names)
+            ]
+        cleanup_verified = not remaining_probe_lists and not unresolved_probe_names
         final_non_probe_ids = {
             str(item["id"]) for item in remaining
             if item.get("name") not in probe_names
@@ -250,6 +267,8 @@ class GatewayQuotaChecker:
             "cleanup_verified": cleanup_verified,
             "inventory_stable_during_probe": inventory_stable,
             "remaining_probe_lists": remaining_probe_lists,
+            "unresolved_probe_names": sorted(unresolved_probe_names),
+            "final_inventory_error": inventory_error,
             "ambiguous_create": ambiguous_write,
             "stop_reason": stop_reason,
         }
@@ -278,71 +297,100 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-    if not account_id or not api_token:
-        raise RuntimeError("Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN.")
-
-    checker = GatewayQuotaChecker(account_id, api_token)
-    inventory = checker.get_all_lists()
     report: dict[str, Any] = {
+        "status": "starting",
         "read_only": args.probe_count == 0,
-        "gateway_lists_in_use": len(inventory),
-        "managed_lists_by_filter": managed_list_counts(inventory),
+        "gateway_lists_in_use": None,
+        "managed_lists_by_filter": managed_list_counts([]),
         "published_default_limit": PUBLISHED_GATEWAY_LIST_DEFAULT,
         "published_default_is_account_specific": False,
         "probe_requested": args.probe_count,
         "quota_limit_is_exposed_by_inventory_api": False,
-        "note": (
-            "Cloudflare's Gateway list inventory does not return an account-specific "
-            "maximum. The published default is informational and may differ from "
-            "an account's actual entitlement."
-        ),
     }
+    checker = None
+    exit_code = 1
+    try:
+        account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+        api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+        if not account_id or not api_token:
+            raise RuntimeError("Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN.")
 
-    if args.probe_count:
-        report["probe"] = checker.probe(inventory, args.probe_count)
-        if not report["probe"]["cleanup_verified"]:
-            report["warning"] = (
-                "One or more temporary probe lists remain. Review the listed IDs "
-                "and remove them manually only after verifying their names."
-            )
-            exit_code = 2
-        elif report["probe"]["outcome"] == "inconclusive":
-            exit_code = 1
+        checker = GatewayQuotaChecker(account_id, api_token)
+        inventory = checker.get_all_lists()
+        report.update({
+            "gateway_lists_in_use": len(inventory),
+            "managed_lists_by_filter": managed_list_counts(inventory),
+            "note": (
+                "Cloudflare's Gateway list inventory does not return an account-specific "
+                "maximum. The published default is informational and may differ from "
+                "an account's actual entitlement."
+            ),
+        })
+
+        if args.probe_count:
+            report["probe"] = checker.probe(inventory, args.probe_count)
+            probe = report["probe"]
+            if not probe["cleanup_verified"]:
+                report["warning"] = (
+                    "Temporary probe-list deletion could not be fully verified. "
+                    "Review remaining_probe_lists and unresolved_probe_names."
+                )
+                exit_code = 2
+            elif probe["outcome"] == "inconclusive":
+                exit_code = 1
+            else:
+                exit_code = 0
         else:
             exit_code = 0
-    else:
-        exit_code = 0
+        report["status"] = "completed"
+    except Exception as exc:
+        report["status"] = "failed"
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        report["manual_reconciliation_required"] = args.probe_count > 0
+        print(f"QUOTA CHECK FAILED: {exc}", file=sys.stderr)
+        exit_code = 1
+    finally:
+        if checker is not None:
+            try:
+                checker.client.close()
+            except Exception as exc:
+                report["client_close_error"] = f"{type(exc).__name__}: {exc}"
+                if report.get("status") == "completed":
+                    exit_code = 1
 
     rendered = json.dumps(report, indent=2, sort_keys=True)
     print(rendered)
-    with open(args.output, "w", encoding="utf-8") as report_file:
-        report_file.write(rendered + "\n")
+    try:
+        with open(args.output, "w", encoding="utf-8") as report_file:
+            report_file.write(rendered + "\\n")
+    except OSError as exc:
+        print(f"Could not write quota report to {args.output}: {exc}", file=sys.stderr)
+        exit_code = 1
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         probe = report.get("probe") or {}
         with open(summary_path, "a", encoding="utf-8") as summary:
-            summary.write("## Cloudflare Gateway list quota check\n\n")
-            summary.write(f"- Current Gateway lists: **{report['gateway_lists_in_use']}**\n")
-            summary.write(f"- Published default (not account-specific): **{PUBLISHED_GATEWAY_LIST_DEFAULT}**\n")
+            summary.write("## Cloudflare Gateway list quota check\\n\\n")
+            summary.write(f"- Status: **{report.get('status', 'unknown')}**\\n")
+            summary.write(f"- Current Gateway lists: **{report.get('gateway_lists_in_use', 'unknown')}**\\n")
+            summary.write(f"- Published default (not account-specific): **{PUBLISHED_GATEWAY_LIST_DEFAULT}**\\n")
             if args.probe_count:
-                summary.write(f"- Probe outcome: **{probe.get('outcome', 'unknown')}**\n")
-                summary.write(f"- Temporary lists created: **{probe.get('successful_probe_creates', 0)}**\n")
-                summary.write(f"- Cleanup verified: **{probe.get('cleanup_verified', False)}**\n")
+                summary.write(f"- Probe outcome: **{probe.get('outcome', 'unknown')}**\\n")
+                summary.write(f"- Temporary lists created: **{probe.get('successful_probe_creates', 0)}**\\n")
+                summary.write(f"- Cleanup verified: **{probe.get('cleanup_verified', False)}**\\n")
+                if probe.get("unresolved_probe_names"):
+                    summary.write("- Unresolved temporary names: " + ", ".join(probe["unresolved_probe_names"]) + "\\n")
                 if probe.get("inferred_account_limit") is not None:
-                    summary.write(f"- Inferred account list limit: **{probe['inferred_account_limit']}**\n")
+                    summary.write(f"- Inferred account list limit: **{probe['inferred_account_limit']}**\\n")
                 elif probe.get("at_least_supported_list_count") is not None:
-                    summary.write(f"- Proven support: **at least {probe['at_least_supported_list_count']} lists**\n")
-            else:
-                summary.write("- Mode: read-only; no Cloudflare resources were created or changed.\n")
+                    summary.write(f"- Proven support: **at least {probe['at_least_supported_list_count']} lists**\\n")
+            elif report.get("status") == "completed":
+                summary.write("- Mode: read-only; no Cloudflare resources were created or changed.\\n")
+            if report.get("error"):
+                summary.write(f"- Error: {report['error']}\\n")
     return exit_code
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except Exception as exc:
-        print(f"QUOTA CHECK FAILED: {exc}", file=sys.stderr)
-        raise SystemExit(1)
+    raise SystemExit(main())
