@@ -5,35 +5,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import re
 import sys
 from pathlib import Path
 
 import requests
 
-BASES = [
-    "https://hagezi-mirror.dnsbunker.org/wildcard/{slug}-onlydomains.txt",
-    "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/{slug}-onlydomains.txt",
-    "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/{slug}-onlydomains.txt",
-    "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/{slug}-onlydomains.txt",
-]
-TIERS = [
-    ("Pro++", "pro.plus", 200000),
-    ("Pro", "pro", 170000),
-    ("Normal", "normal", 130000),
-    ("Light", "light", 50000),
-]
-DOMAIN = re.compile(
-    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$",
-    re.I,
-)
+from gateway_config import HAGEZI_TIERS, is_valid_domain
 
 
 def count_domains(text: str) -> int:
     values = set()
     for raw in text.splitlines():
         value = raw.strip().rstrip(".").lower()
-        if value and not value.startswith("#") and DOMAIN.fullmatch(value):
+        if value and not value.startswith("#") and is_valid_domain(value):
             values.add(value)
     return len(values)
 
@@ -72,9 +56,9 @@ def main() -> int:
     session.headers["User-Agent"] = "Cloudflare-Gateway-Ops/1.0"
     failures = []
 
-    for name, slug, minimum in TIERS:
-        for template in BASES:
-            url = template.format(slug=slug)
+    for name, tier in HAGEZI_TIERS.items():
+        minimum = tier["minimum_domains"]
+        for url in (tier["url"], tier["backup_url1"], tier["backup_url2"], tier["backup_url3"]):
             try:
                 response = session.get(url, timeout=35)
                 response.raise_for_status()
