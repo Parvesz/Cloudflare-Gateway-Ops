@@ -6,7 +6,7 @@ import re
 import sys
 
 from cloudflare_api import CloudflareClient
-from gateway_config import GATEWAY_LIST_ID_RE, LIST_PREFIX, POLICY_NAME
+from gateway_config import BLOCKLISTS, GATEWAY_LIST_ID_RE, POLICY_NAME, is_managed_list
 
 
 def main() -> int:
@@ -20,15 +20,9 @@ def main() -> int:
     logging = client.request_json("GET", "/logging", action="reading Gateway logging settings").get("result") or {}
 
     policy = next((rule for rule in rules if rule.get("name") == POLICY_NAME), None)
-    managed = [
-        item for item in lists
-        if item.get("name", "").startswith(LIST_PREFIX)
-        and (
-            "cloudflare-gateway-ops" in (item.get("description") or "").lower()
-            or "cloudflare-gateway-adblock-updater" in (item.get("description") or "").lower()
-            or "hagezi pro++ chunk" in (item.get("description") or "").lower()
-        )
-    ]
+    managed = [item for item in lists if is_managed_list(item, POLICY_NAME)]
+    managed_ids = {str(item.get("id")) for item in managed if item.get("id")}
+    expected_precedence = BLOCKLISTS[0]["priority"]
 
     policy_refs = set(
         GATEWAY_LIST_ID_RE.findall((policy or {}).get("traffic") or "")
@@ -86,6 +80,17 @@ def main() -> int:
             issues.append("Managed Hagezi Pro++ policy action/filter configuration drifted.")
         if missing_refs:
             issues.append(f"{len(missing_refs)} policy list reference(s) do not exist.")
+        if policy.get("precedence") != expected_precedence:
+            issues.append(
+                f"Managed policy precedence is {policy.get('precedence')!r}; "
+                f"expected {expected_precedence!r}."
+            )
+        if policy_refs != managed_ids:
+            issues.append(
+                "Managed policy list references do not exactly match the updater-owned list inventory."
+            )
+        if unreferenced_managed:
+            issues.append("One or more updater-owned lists are not referenced by the managed policy.")
     if used_elsewhere:
         issues.append("Some managed lists are also referenced by other policies.")
 
