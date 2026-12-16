@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -184,6 +185,80 @@ class CleanupConfirmationTests(unittest.TestCase):
         self.assertFalse(self._run(client, cleanup_gateway.CLEANUP_CONFIRMATION))
         self.assertIn(("DELETE", "/lists/list-id"), client.calls)
         self.assertTrue(client.closed)
+
+
+class AuditDriftChecksTests(unittest.TestCase):
+    LIST_ID = "12345678-1234-1234-1234-123456789012"
+    EXTRA_ID = "87654321-4321-4321-4321-210987654321"
+
+    def run_audit(self, *, precedence=10000, policy_refs=None, extra_managed=False):
+        import gateway_audit
+
+        list_items = [{
+            "id": self.LIST_ID,
+            "name": "Hagezi_Pro++_List_1",
+            "description": "Cloudflare-Gateway-Ops managed list",
+            "count": 1,
+        }]
+        if extra_managed:
+            list_items.append({
+                "id": self.EXTRA_ID,
+                "name": "Hagezi_Pro++_List_2",
+                "description": "Cloudflare-Gateway-Ops managed list",
+                "count": 1,
+            })
+        refs = policy_refs if policy_refs is not None else [self.LIST_ID]
+        traffic = " or ".join(f"any(dns.domains[*] in ${list_id})" for list_id in refs)
+        policy = {
+            "id": "policy-id",
+            "name": "Hagezi Pro++",
+            "description": "Block domains from Hagezi Pro++",
+            "enabled": True,
+            "action": "block",
+            "filters": ["dns"],
+            "precedence": precedence,
+            "traffic": traffic,
+        }
+
+        class FakeClient:
+            def __init__(self):
+                self.closed = False
+
+            def ensure_credentials(self):
+                pass
+
+            def get_all(self, path, **kwargs):
+                return [policy] if path == "/rules" else list_items
+
+            def request_json(self, method, path, **kwargs):
+                return {"result": {}}
+
+            def close(self):
+                self.closed = True
+
+        client = FakeClient()
+        with patch.object(gateway_audit.CloudflareClient, "from_env", return_value=client):
+            with patch("builtins.print") as output:
+                result = gateway_audit.main()
+        report = json.loads(output.call_args.args[0])
+        self.assertTrue(client.closed)
+        return result, report
+
+    def test_correct_precedence_and_exact_managed_references_pass(self):
+        result, report = self.run_audit()
+        self.assertEqual(result, 0)
+        self.assertEqual(report["issues"], [])
+
+    def test_precedence_mismatch_is_reported_as_drift(self):
+        result, report = self.run_audit(precedence=5000)
+        self.assertEqual(result, 1)
+        self.assertTrue(any("precedence" in issue.lower() for issue in report["issues"]))
+
+    def test_unreferenced_managed_list_and_reference_mismatch_are_reported(self):
+        result, report = self.run_audit(extra_managed=True)
+        self.assertEqual(result, 1)
+        self.assertTrue(any("exactly match" in issue for issue in report["issues"]))
+        self.assertTrue(any("not referenced" in issue for issue in report["issues"]))
 
 
 class AuditOrchestrationTests(unittest.TestCase):
