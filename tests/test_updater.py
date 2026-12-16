@@ -160,6 +160,25 @@ class RequestSafetyTests(unittest.TestCase):
         self.assertFalse(request.call_args.kwargs["retry_writes"])
 
 
+class AsyncSessionReuseTests(unittest.TestCase):
+    def test_session_is_reused_across_async_phases_and_closed(self):
+        updater.close_async_runtime()
+        self.addCleanup(updater.close_async_runtime)
+
+        async def session_identity():
+            async with updater.shared_client_session(headers=updater.headers) as client:
+                return id(client)
+
+        first = updater._run_async(session_identity())
+        runtime = updater._ASYNC_RUNTIME
+        second = updater._run_async(session_identity())
+
+        self.assertEqual(first, second)
+        self.assertFalse(runtime.session.closed)
+        updater.close_async_runtime()
+        self.assertTrue(runtime.session.closed)
+
+
 class AsyncDryRunSafetyTests(unittest.IsolatedAsyncioTestCase):
     async def test_dry_run_blocks_async_writes_before_the_helper_is_called(self):
         with patch.object(updater, "DRY_RUN", True):
@@ -196,6 +215,15 @@ class DomainParserTests(unittest.TestCase):
         self.assertEqual(domains, {"example.com"})
         self.assertEqual(version, "2026.12.04")
 
+    def test_enforces_dns_label_and_total_name_lengths(self):
+        valid_label = "a" * 63
+        invalid_label = "a" * 64
+        self.assertTrue(updater.is_valid_domain(f"{valid_label}.example"))
+        self.assertFalse(updater.is_valid_domain(f"{invalid_label}.example"))
+        self.assertFalse(updater.is_valid_domain("bad_label.example"))
+        self.assertFalse(updater.is_valid_domain("-bad.example"))
+        self.assertFalse(updater.is_valid_domain("bad-.example"))
+
     def test_rejects_empty_or_small_source(self):
         with self.assertRaises(ValueError):
             updater.validate_blocklist_size(set(), 0, minimum_domain_count=1)
@@ -219,6 +247,24 @@ class DomainParserTests(unittest.TestCase):
             minimum_domain_count=1,
             max_shrink_percent=50,
             allow_large_shrink=True,
+        )
+
+
+class DuplicateRemoteDomainTests(unittest.TestCase):
+    def test_duplicate_domain_across_managed_lists_fails_closed(self):
+        with self.assertRaisesRegex(RuntimeError, "Duplicate domains"):
+            updater.build_remote_domain_map({
+                "list-one": ["shared.example", "one.example"],
+                "list-two": ["shared.example", "two.example"],
+            })
+
+    def test_domains_in_separate_lists_map_without_duplicates(self):
+        self.assertEqual(
+            updater.build_remote_domain_map({
+                "list-one": ["one.example"],
+                "list-two": ["two.example"],
+            }),
+            {"one.example": "list-one", "two.example": "list-two"},
         )
 
 

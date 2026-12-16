@@ -1,6 +1,18 @@
+import json
+import os
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from check_gateway_quota import is_quota_rejection, managed_list_counts, validate_probe_count
+import requests
+from check_gateway_quota import (
+    GatewayQuotaChecker,
+    is_quota_rejection,
+    main,
+    managed_list_counts,
+    validate_probe_count,
+)
 
 
 class QuotaClassificationTests(unittest.TestCase):
@@ -42,6 +54,44 @@ class ManagedListInventoryTests(unittest.TestCase):
             {"name": "Other_List_1", "description": "Hagezi Pro++ Chunk 1/4"},
         ]
         self.assertEqual(managed_list_counts(inventory), {"Pro++": 0, "Pro": 0, "Normal": 0, "Light": 0})
+
+
+class QuotaProbeReconciliationTests(unittest.TestCase):
+    def test_ambiguous_create_and_failed_reconciliation_are_reported(self):
+        checker = GatewayQuotaChecker.__new__(GatewayQuotaChecker)
+        with patch.object(
+            checker, "create_probe_list", side_effect=requests.Timeout("ambiguous create")
+        ) as create:
+            with patch.object(
+                checker, "get_all_lists", side_effect=RuntimeError("inventory unavailable")
+            ):
+                result = checker.probe([], 1)
+        create.assert_called_once()
+        self.assertFalse(result["cleanup_verified"])
+        self.assertTrue(result["ambiguous_create"])
+        self.assertEqual(len(result["unresolved_probe_names"]), 1)
+        self.assertIsNone(result["remaining_probe_lists"][0]["id"])
+        self.assertIn("inventory unavailable", result["final_inventory_error"])
+
+    def test_main_writes_failure_report_when_initial_inventory_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report_path = os.path.join(directory, "quota.json")
+            with patch.dict(os.environ, {
+                "CLOUDFLARE_ACCOUNT_ID": "test-account",
+                "CLOUDFLARE_API_TOKEN": "test-token",
+            }):
+                with patch.object(sys, "argv", [
+                    "check_gateway_quota.py", "--output", report_path
+                ]):
+                    with patch.object(
+                        GatewayQuotaChecker, "get_all_lists",
+                        side_effect=RuntimeError("read failed"),
+                    ):
+                        self.assertEqual(main(), 1)
+            with open(report_path, encoding="utf-8") as report_file:
+                report = json.load(report_file)
+            self.assertEqual(report["status"], "failed")
+            self.assertIn("read failed", report["error"])
 
 
 class ProbeCountValidationTests(unittest.TestCase):
