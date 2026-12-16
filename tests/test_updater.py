@@ -160,6 +160,25 @@ class RequestSafetyTests(unittest.TestCase):
         self.assertFalse(request.call_args.kwargs["retry_writes"])
 
 
+class AsyncSessionReuseTests(unittest.TestCase):
+    def test_session_is_reused_across_async_phases_and_closed(self):
+        updater.close_async_runtime()
+        self.addCleanup(updater.close_async_runtime)
+
+        async def session_identity():
+            async with updater.shared_client_session(headers=updater.headers) as client:
+                return id(client)
+
+        first = updater._run_async(session_identity())
+        runtime = updater._ASYNC_RUNTIME
+        second = updater._run_async(session_identity())
+
+        self.assertEqual(first, second)
+        self.assertFalse(runtime.session.closed)
+        updater.close_async_runtime()
+        self.assertTrue(runtime.session.closed)
+
+
 class AsyncDryRunSafetyTests(unittest.IsolatedAsyncioTestCase):
     async def test_dry_run_blocks_async_writes_before_the_helper_is_called(self):
         with patch.object(updater, "DRY_RUN", True):

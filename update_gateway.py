@@ -3,6 +3,7 @@
 # GitHub: https://github.com/SeriousHoax
 # License: MIT
 
+import atexit
 import requests
 import aiohttp
 import asyncio
@@ -152,6 +153,75 @@ headers = {
     "Authorization": f"Bearer {api_token}",
     "Content-Type": "application/json"
 }
+
+# One aiohttp session and event loop for all async phases of this updater run.
+# The synchronous orchestrator performs work between async phases; a new
+# _run_async() per phase would otherwise discard keep-alive connections.
+# External async callers still receive their own session.
+_ASYNC_RUNTIME = None
+
+
+class _AsyncGatewayRuntime:
+    def __init__(self):
+        self.loop = asyncio.new_event_loop()
+
+        async def create_session():
+            return aiohttp.ClientSession(headers=headers)
+
+        self.session = self.loop.run_until_complete(create_session())
+
+    def run(self, awaitable):
+        return self.loop.run_until_complete(awaitable)
+
+    def close(self):
+        if not self.loop.is_closed():
+            if not self.session.closed:
+                self.loop.run_until_complete(self.session.close())
+            self.loop.close()
+
+
+class _SharedClientSessionContext:
+    def __init__(self, request_headers):
+        self.request_headers = request_headers
+        self.owned_session = None
+
+    async def __aenter__(self):
+        runtime = _ASYNC_RUNTIME
+        running_loop = asyncio.get_running_loop()
+        if runtime is not None and runtime.loop is running_loop:
+            return runtime.session
+        self.owned_session = aiohttp.ClientSession(headers=self.request_headers)
+        return self.owned_session
+
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        if self.owned_session is not None:
+            await self.owned_session.close()
+        return False
+
+
+def shared_client_session(headers=None):
+    """Borrow the updater-run session, or own a temporary one for external loops."""
+    return _SharedClientSessionContext(headers or {})
+
+
+def _run_async(awaitable):
+    """Run one async phase on the updater's persistent loop and shared session."""
+    global _ASYNC_RUNTIME
+    if _ASYNC_RUNTIME is None or _ASYNC_RUNTIME.loop.is_closed():
+        _ASYNC_RUNTIME = _AsyncGatewayRuntime()
+    return _ASYNC_RUNTIME.run(awaitable)
+
+
+def close_async_runtime():
+    """Close the persistent aiohttp session and its event loop."""
+    global _ASYNC_RUNTIME
+    runtime, _ASYNC_RUNTIME = _ASYNC_RUNTIME, None
+    if runtime is not None:
+        runtime.close()
+
+
+atexit.register(close_async_runtime)
+
 
 cloudflare_client = CloudflareClient(
     account_id,
@@ -623,7 +693,7 @@ async def async_delete_lists_batch(lists_to_delete: List[Dict]) -> int:
     
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
     
-    async with aiohttp.ClientSession(headers=headers) as session:
+    async with shared_client_session(headers=headers) as session:
         tasks = [
             async_delete_list(session, semaphore, lst['id'], lst['name'])
             for lst in lists_to_delete
@@ -640,7 +710,7 @@ async def async_create_lists_batch(chunks: List[List[str]], filter_name: str,
     
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
     
-    async with aiohttp.ClientSession(headers=headers) as session:
+    async with shared_client_session(headers=headers) as session:
         tasks = [
             async_create_list(session, semaphore, f"{list_prefix}{i}", 
                             filter_name, i, len(chunks), chunk)
@@ -895,9 +965,9 @@ def update_policy_for_filter(filter_config: Dict, final_list_ids: List[str],
         )
     if existing:
         async def run_update():
-            async with aiohttp.ClientSession(headers=headers) as client:
+            async with shared_client_session(headers=headers) as client:
                 return await async_update_policy(client, existing['id'], payload)
-        return asyncio.run(run_update())
+        return _run_async(run_update())
 
     try:
         response = api_request('POST', f"{base_url}/rules", payload)
@@ -986,7 +1056,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
 
     async def fetch_all_current_content():
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
-        async with aiohttp.ClientSession(headers=headers) as session:
+        async with shared_client_session(headers=headers) as session:
             tasks = [
                 async_get_list_items(session, semaphore, lst['id'])
                 for lst in existing_lists
@@ -1002,7 +1072,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
     
     if existing_lists:
         logger.info("📡 Fetching current list contents from Cloudflare...")
-        asyncio.run(fetch_all_current_content())
+        _run_async(fetch_all_current_content())
 
     validate_blocklist_size(target_domains, len(remote_domain_to_list_map))
 
@@ -1251,7 +1321,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
         if not list_ids:
             return []
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
-        async with aiohttp.ClientSession(headers=headers) as session:
+        async with shared_client_session(headers=headers) as session:
             tasks = []
             for list_id in list_ids:
                 patch_data = patches[list_id]
@@ -1268,7 +1338,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
     async def execute_patches():
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
         patch_ids = list(patches.keys())
-        async with aiohttp.ClientSession(headers=headers) as session:
+        async with shared_client_session(headers=headers) as session:
             tasks = []
             for list_id, patch_data in patches.items():
                 list_name = next(
@@ -1311,7 +1381,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
 
     if patches:
         logger.info(f"⚡ Executing {len(patches)} patches...")
-        asyncio.run(execute_patches())
+        _run_async(execute_patches())
     else:
         logger.info("No patches needed for existing lists.")
 
@@ -1337,7 +1407,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
 
         async def create_new_chunks():
             semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
-            async with aiohttp.ClientSession(headers=headers) as session:
+            async with shared_client_session(headers=headers) as session:
                 tasks = []
                 for chunk, chunk_num, list_name in zip(chunks, chunk_numbers, chunk_names):
                     tasks.append(async_create_list(
@@ -1346,10 +1416,10 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
                     ))
                 return await asyncio.gather(*tasks)
 
-        created_ids = asyncio.run(create_new_chunks())
+        created_ids = _run_async(create_new_chunks())
         new_list_ids = [lid for lid in created_ids if lid]
         if len(new_list_ids) != len(chunks):
-            rollback_failures = asyncio.run(rollback_patches(successfully_patched))
+            rollback_failures = _run_async(rollback_patches(successfully_patched))
             if rollback_failures:
                 logger.error(
                     "🚫 Rollback incomplete for existing lists: %s",
@@ -1383,7 +1453,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
                 )
 
             if cleanup_by_id:
-                removed = asyncio.run(async_delete_lists_batch(list(cleanup_by_id.values())))
+                removed = _run_async(async_delete_lists_batch(list(cleanup_by_id.values())))
                 logger.warning(
                     "⚠️ Removed %s/%s new lists after an incomplete create batch.",
                     removed, len(cleanup_by_id)
@@ -1443,12 +1513,12 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
             }
 
             async def restore_previous_policy():
-                async with aiohttp.ClientSession(headers=headers) as client:
+                async with shared_client_session(headers=headers) as client:
                     return await async_update_policy(
                         client, existing_policy["id"], original_payload
                     )
 
-            policy_restored = asyncio.run(restore_previous_policy())
+            policy_restored = _run_async(restore_previous_policy())
         elif existing_policy is None:
             # First-run POST may have committed even if its response was lost.
             # Reconcile by reading policy state before deciding whether list
@@ -1485,14 +1555,14 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
                 "Inspect Gateway policy and list state before another update."
             )
 
-        rollback_failures = asyncio.run(rollback_patches(successfully_patched))
+        rollback_failures = _run_async(rollback_patches(successfully_patched))
         deleted_new = 0
         if new_list_ids:
             created_for_cleanup = [
                 {"id": list_id, "name": f"new managed list {list_id}"}
                 for list_id in new_list_ids
             ]
-            deleted_new = asyncio.run(async_delete_lists_batch(created_for_cleanup))
+            deleted_new = _run_async(async_delete_lists_batch(created_for_cleanup))
         if rollback_failures or deleted_new != len(new_list_ids):
             raise RuntimeError(
                 "Policy update failed; previous policy was restored, but "
@@ -1505,7 +1575,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
 
     if lists_to_delete:
         logger.info(f"Deleting {len(lists_to_delete)} empty lists after policy verification...")
-        deleted_count = asyncio.run(async_delete_lists_batch(lists_to_delete))
+        deleted_count = _run_async(async_delete_lists_batch(lists_to_delete))
         if deleted_count != len(lists_to_delete):
             raise RuntimeError(
                 f"Policy was updated but only {deleted_count}/{len(lists_to_delete)} "
