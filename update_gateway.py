@@ -274,7 +274,7 @@ def should_update_filter(
     )
     
     if not current_version:
-        logger.warning(f"  ⚠️ Could not determine version, will update to be safe")
+        logger.warning("  ⚠️ Could not determine version, will update to be safe")
         return True, None, "Version unknown"
     
     # Manage only the exact policy created by this project.
@@ -301,7 +301,7 @@ def should_update_filter(
     cached_version = extract_version_from_description(policy_description)
     
     if not cached_version:
-        logger.warning(f"  ⚠️ Policy exists but no version info in description, treating as first run")
+        logger.warning("  ⚠️ Policy exists but no version info in description, treating as first run")
         return True, current_version, "No version in description (migrating)"
     
     if current_version != cached_version:
@@ -1015,7 +1015,7 @@ def process_filter_async(filter_config: Dict, cached_lists: List[Dict],
     # Domains to add: in Target but not in Gateway
     to_add = list(target_domains - current_remote_domains)
     
-    logger.info(f"⚖️ Diff analysis:")
+    logger.info("⚖️ Diff analysis:")
     logger.info(f"  ➖ To remove: {len(to_remove)}")
     logger.info(f"  ➕ To add:    {len(to_add)}")
     logger.info(f"  🟰 Unchanged: {len(target_domains) - len(to_add)}")
