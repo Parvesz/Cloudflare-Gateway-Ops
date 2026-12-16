@@ -7,6 +7,7 @@ on:
   # Weekly read-only checks: Monday at 08:30 UTC.
   schedule:
     - cron: "17 */3 * * *"
+    - cron: "32 6 16 12 *" # Temporary one-time dry-run test: 2026-12-16 06:32 UTC
     - cron: "30 8 * * 1"
   workflow_dispatch:
     inputs:
@@ -111,7 +112,8 @@ jobs:
   update:
     needs: setup_state
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '17 */3 * * *' &&
+      (github.event_name == 'schedule' &&
+       (github.event.schedule == '17 */3 * * *' || github.event.schedule == '32 6 16 12 *') &&
        needs.setup_state.outputs.enabled == 'true') ||
       (github.event_name == 'workflow_dispatch' && (inputs.task == 'update' || inputs.task == 'dry_run'))
     runs-on: ubuntu-latest
@@ -134,7 +136,7 @@ jobs:
           python -m pip install -r requirements.txt
       - name: Run selected HaGeZi updater
         env:
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.task == 'dry_run' && 'true' || 'false' }}
+          DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.task == 'dry_run' || github.event_name == 'schedule' && github.event.schedule == '32 6 16 12 *') && 'true' || 'false' }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CHECK_VERSIONS: "true"
@@ -148,7 +150,7 @@ jobs:
           MAX_PAGINATION_PAGES: "100"
         run: python -u update_gateway.py
       - name: Upload dry-run plan
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.task == 'dry_run'
+        if: always() && ((github.event_name == 'workflow_dispatch' && inputs.task == 'dry_run') || (github.event_name == 'schedule' && github.event.schedule == '32 6 16 12 *'))
         uses: actions/upload-artifact@v7
         with:
           name: gateway-dry-run-plan-${{ github.run_id }}
