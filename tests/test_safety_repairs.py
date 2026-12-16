@@ -68,23 +68,122 @@ class SharedListProtectionTests(unittest.TestCase):
 
 
 class CleanupConfirmationTests(unittest.TestCase):
+    class FakeClient:
+        def __init__(self, policies=None, lists=None, keep_policy=False, keep_lists=False):
+            self.policies = list(policies or [])
+            self.lists = list(lists or [])
+            self.keep_policy = keep_policy
+            self.keep_lists = keep_lists
+            self.calls = []
+            self.closed = False
+
+        def ensure_credentials(self):
+            self.calls.append(("credentials", None))
+
+        def get_all(self, path, **kwargs):
+            self.calls.append(("GET", path))
+            return list(self.policies if path == "/rules" else self.lists)
+
+        def request_json(self, method, path, **kwargs):
+            self.calls.append((method, path))
+            if path.startswith("/rules/") and not self.keep_policy:
+                self.policies = [
+                    item for item in self.policies
+                    if str(item.get("id")) != path.rsplit("/", 1)[1]
+                ]
+            elif path.startswith("/lists/") and not self.keep_lists:
+                self.lists = [
+                    item for item in self.lists
+                    if str(item.get("id")) != path.rsplit("/", 1)[1]
+                ]
+            return {"success": True}
+
+        def close(self):
+            self.closed = True
+
+    def _run(self, client, confirmation):
+        import cleanup_gateway
+
+        with patch.dict(os.environ, {"CLEANUP_CONFIRMATION": confirmation}):
+            with patch.object(cleanup_gateway.CloudflareClient, "from_env", return_value=client):
+                return asyncio.run(cleanup_gateway.main())
+
     def test_cleanup_stops_before_api_reads_without_exact_confirmation(self):
         import cleanup_gateway
 
-        with patch.dict(os.environ, {"CLEANUP_CONFIRMATION": "yes"}):
-            with patch.object(cleanup_gateway, "ensure_credentials"):
-                with patch.object(cleanup_gateway, "get_all_paginated") as fetch:
-                    self.assertFalse(asyncio.run(cleanup_gateway.main()))
-        fetch.assert_not_called()
+        client = self.FakeClient()
+        self.assertFalse(self._run(client, "yes"))
+        self.assertFalse(any(call[0] == "GET" for call in client.calls))
+        self.assertTrue(client.closed)
 
     def test_cleanup_with_confirmation_and_empty_inventory_is_safe(self):
         import cleanup_gateway
 
-        with patch.dict(os.environ, {"CLEANUP_CONFIRMATION": cleanup_gateway.CLEANUP_CONFIRMATION}):
-            with patch.object(cleanup_gateway, "ensure_credentials"):
-                with patch.object(cleanup_gateway, "get_all_paginated", return_value=[]) as fetch:
-                    self.assertTrue(asyncio.run(cleanup_gateway.main()))
-        self.assertEqual(fetch.call_count, 2)
+        client = self.FakeClient()
+        self.assertTrue(self._run(client, cleanup_gateway.CLEANUP_CONFIRMATION))
+        self.assertIn(("GET", "/rules"), client.calls)
+        self.assertIn(("GET", "/lists"), client.calls)
+        self.assertTrue(client.closed)
+
+    def test_cleanup_verifies_policy_and_list_deletions(self):
+        import cleanup_gateway
+
+        client = self.FakeClient(
+            policies=[{
+                "id": "policy-id",
+                "name": "Hagezi Pro++",
+                "description": "Block domains from Hagezi Pro++",
+            }],
+            lists=[{
+                "id": "list-id",
+                "name": "Hagezi_Pro++_List_1",
+                "description": "Cloudflare-Gateway-Ops managed list",
+            }],
+        )
+        self.assertTrue(self._run(client, cleanup_gateway.CLEANUP_CONFIRMATION))
+        self.assertIn(("DELETE", "/rules/policy-id"), client.calls)
+        self.assertIn(("DELETE", "/lists/list-id"), client.calls)
+        self.assertTrue(client.closed)
+
+    def test_cleanup_fails_when_policy_delete_is_not_visible(self):
+        import cleanup_gateway
+
+        client = self.FakeClient(
+            policies=[{
+                "id": "policy-id",
+                "name": "Hagezi Pro++",
+                "description": "Block domains from Hagezi Pro++",
+            }],
+            lists=[{
+                "id": "list-id",
+                "name": "Hagezi_Pro++_List_1",
+                "description": "Cloudflare-Gateway-Ops managed list",
+            }],
+            keep_policy=True,
+        )
+        self.assertFalse(self._run(client, cleanup_gateway.CLEANUP_CONFIRMATION))
+        self.assertNotIn(("DELETE", "/lists/list-id"), client.calls)
+        self.assertTrue(client.closed)
+
+    def test_cleanup_fails_when_list_delete_is_not_visible(self):
+        import cleanup_gateway
+
+        client = self.FakeClient(
+            policies=[{
+                "id": "policy-id",
+                "name": "Hagezi Pro++",
+                "description": "Block domains from Hagezi Pro++",
+            }],
+            lists=[{
+                "id": "list-id",
+                "name": "Hagezi_Pro++_List_1",
+                "description": "Cloudflare-Gateway-Ops managed list",
+            }],
+            keep_lists=True,
+        )
+        self.assertFalse(self._run(client, cleanup_gateway.CLEANUP_CONFIRMATION))
+        self.assertIn(("DELETE", "/lists/list-id"), client.calls)
+        self.assertTrue(client.closed)
 
 
 class AuditOrchestrationTests(unittest.TestCase):

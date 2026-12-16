@@ -196,6 +196,15 @@ class DomainParserTests(unittest.TestCase):
         self.assertEqual(domains, {"example.com"})
         self.assertEqual(version, "2026.12.04")
 
+    def test_enforces_dns_label_and_total_name_lengths(self):
+        valid_label = "a" * 63
+        invalid_label = "a" * 64
+        self.assertTrue(updater.is_valid_domain(f"{valid_label}.example"))
+        self.assertFalse(updater.is_valid_domain(f"{invalid_label}.example"))
+        self.assertFalse(updater.is_valid_domain("bad_label.example"))
+        self.assertFalse(updater.is_valid_domain("-bad.example"))
+        self.assertFalse(updater.is_valid_domain("bad-.example"))
+
     def test_rejects_empty_or_small_source(self):
         with self.assertRaises(ValueError):
             updater.validate_blocklist_size(set(), 0, minimum_domain_count=1)
@@ -219,6 +228,24 @@ class DomainParserTests(unittest.TestCase):
             minimum_domain_count=1,
             max_shrink_percent=50,
             allow_large_shrink=True,
+        )
+
+
+class DuplicateRemoteDomainTests(unittest.TestCase):
+    def test_duplicate_domain_across_managed_lists_fails_closed(self):
+        with self.assertRaisesRegex(RuntimeError, "Duplicate domains"):
+            updater.build_remote_domain_map({
+                "list-one": ["shared.example", "one.example"],
+                "list-two": ["shared.example", "two.example"],
+            })
+
+    def test_domains_in_separate_lists_map_without_duplicates(self):
+        self.assertEqual(
+            updater.build_remote_domain_map({
+                "list-one": ["one.example"],
+                "list-two": ["two.example"],
+            }),
+            {"one.example": "list-one", "two.example": "list-two"},
         )
 
 
