@@ -6,7 +6,7 @@ on:
   # Routine updater: every three hours (UTC).
   # Weekly read-only checks: Monday at 08:30 UTC.
   schedule:
-    - cron: "0 */3 * * *"
+    - cron: "17 */3 * * *"
     - cron: "30 8 * * 1"
   workflow_dispatch:
     inputs:
@@ -111,7 +111,7 @@ jobs:
   update:
     needs: setup_state
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '0 */3 * * *' &&
+      (github.event_name == 'schedule' && github.event.schedule == '17 */3 * * *' &&
        needs.setup_state.outputs.enabled == 'true') ||
       (github.event_name == 'workflow_dispatch' && (inputs.task == 'update' || inputs.task == 'dry_run'))
     runs-on: ubuntu-latest
