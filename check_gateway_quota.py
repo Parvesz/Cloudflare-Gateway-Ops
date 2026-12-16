@@ -162,7 +162,7 @@ class GatewayQuotaChecker:
                             if item.get("name") in attempted_names
                         )
                     except Exception as reconcile_exc:
-                        unresolved_probe_names.update(attempted_names)
+                        unresolved_probe_names.add(name)
                         stop_reason = (
                             f"{exc}; inventory reconciliation failed: {reconcile_exc}"
                         )
@@ -187,10 +187,11 @@ class GatewayQuotaChecker:
                             if item.get("name") in attempted_names
                         )
                     except Exception as reconcile_exc:
-                        unresolved_probe_names.update(attempted_names)
+                        unresolved_probe_names.add(name)
                         stop_reason += f"; inventory reconciliation failed: {reconcile_exc}"
                     break
                 except RuntimeError as exc:
+                    ambiguous_write = True
                     stop_reason = str(exc)
                     try:
                         current = self.get_all_lists()
@@ -362,7 +363,7 @@ def main() -> int:
     print(rendered)
     try:
         with open(args.output, "w", encoding="utf-8") as report_file:
-            report_file.write(rendered + "\\n")
+            report_file.write(rendered + "\n")
     except OSError as exc:
         print(f"Could not write quota report to {args.output}: {exc}", file=sys.stderr)
         exit_code = 1
@@ -371,24 +372,24 @@ def main() -> int:
     if summary_path:
         probe = report.get("probe") or {}
         with open(summary_path, "a", encoding="utf-8") as summary:
-            summary.write("## Cloudflare Gateway list quota check\\n\\n")
-            summary.write(f"- Status: **{report.get('status', 'unknown')}**\\n")
-            summary.write(f"- Current Gateway lists: **{report.get('gateway_lists_in_use', 'unknown')}**\\n")
-            summary.write(f"- Published default (not account-specific): **{PUBLISHED_GATEWAY_LIST_DEFAULT}**\\n")
+            summary.write("## Cloudflare Gateway list quota check\n\n")
+            summary.write(f"- Status: **{report.get('status', 'unknown')}**\n")
+            summary.write(f"- Current Gateway lists: **{report.get('gateway_lists_in_use', 'unknown')}**\n")
+            summary.write(f"- Published default (not account-specific): **{PUBLISHED_GATEWAY_LIST_DEFAULT}**\n")
             if args.probe_count:
-                summary.write(f"- Probe outcome: **{probe.get('outcome', 'unknown')}**\\n")
-                summary.write(f"- Temporary lists created: **{probe.get('successful_probe_creates', 0)}**\\n")
-                summary.write(f"- Cleanup verified: **{probe.get('cleanup_verified', False)}**\\n")
+                summary.write(f"- Probe outcome: **{probe.get('outcome', 'unknown')}**\n")
+                summary.write(f"- Temporary lists created: **{probe.get('successful_probe_creates', 0)}**\n")
+                summary.write(f"- Cleanup verified: **{probe.get('cleanup_verified', False)}**\n")
                 if probe.get("unresolved_probe_names"):
-                    summary.write("- Unresolved temporary names: " + ", ".join(probe["unresolved_probe_names"]) + "\\n")
+                    summary.write("- Unresolved temporary names: " + ", ".join(probe["unresolved_probe_names"]) + "\n")
                 if probe.get("inferred_account_limit") is not None:
-                    summary.write(f"- Inferred account list limit: **{probe['inferred_account_limit']}**\\n")
+                    summary.write(f"- Inferred account list limit: **{probe['inferred_account_limit']}**\n")
                 elif probe.get("at_least_supported_list_count") is not None:
-                    summary.write(f"- Proven support: **at least {probe['at_least_supported_list_count']} lists**\\n")
+                    summary.write(f"- Proven support: **at least {probe['at_least_supported_list_count']} lists**\n")
             elif report.get("status") == "completed":
-                summary.write("- Mode: read-only; no Cloudflare resources were created or changed.\\n")
+                summary.write("- Mode: read-only; no Cloudflare resources were created or changed.\n")
             if report.get("error"):
-                summary.write(f"- Error: {report['error']}\\n")
+                summary.write(f"- Error: {report['error']}\n")
     return exit_code
 
 
